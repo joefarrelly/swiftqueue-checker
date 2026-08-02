@@ -61,7 +61,9 @@ def register():
     if area_url not in AREAS.values():
         return jsonify({"error": "Invalid area"}), 400
     try:
-        target_dt = datetime.strptime(target_date, "%Y-%m-%d")
+        target_dt = datetime.strptime(target_date, "%Y-%m-%d").replace(
+            tzinfo=timezone.utc
+        )
     except ValueError:
         return jsonify({"error": "Invalid date — use YYYY-MM-DD"}), 400
 
@@ -227,8 +229,10 @@ def unsubscribe(token: str):
                 )
         from datetime import datetime as _dt
 
-        target_friendly = _dt.strptime(user["target_date"], "%Y-%m-%d").strftime(
-            "%-d %B %Y"
+        target_friendly = (
+            _dt.strptime(user["target_date"], "%Y-%m-%d")
+            .replace(tzinfo=timezone.utc)
+            .strftime("%-d %B %Y")
         )
         for chat_id in subscribers:
             send_telegram(
@@ -288,5 +292,5 @@ def _notify_existing_slots(
                     ).fetchall()
                 ]
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — background thread, must never crash silently
         log.warning("_notify_existing_slots error: %s", e)

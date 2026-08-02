@@ -79,5 +79,5 @@ def init_db() -> None:
         ]:
             try:
                 conn.execute(migration)
-            except Exception:
-                pass
+            except sqlite3.OperationalError:
+                pass  # column already exists
