@@ -1,8 +1,9 @@
 import re
+from datetime import datetime, timezone
+from urllib.parse import urljoin
+
 import requests
 from bs4 import BeautifulSoup
-from datetime import datetime
-from urllib.parse import urljoin
 
 _TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 
@@ -42,7 +43,9 @@ def fetch_slots(url: str) -> list[tuple[datetime, str, str, str]]:
                     last_booking_url = urljoin(url, a["href"])
             else:
                 try:
-                    dt = datetime.strptime(text, "%d-%m-%Y")
+                    dt = datetime.strptime(text, "%d-%m-%Y").replace(
+                        tzinfo=timezone.utc
+                    )
                     results.append((dt, last_time, current_clinic, last_booking_url))
                     last_time = ""
                     last_booking_url = ""

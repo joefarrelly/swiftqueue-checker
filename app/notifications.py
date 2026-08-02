@@ -24,7 +24,7 @@ def send_telegram(chat_id: str, message: str) -> int | None:
             log.warning("Telegram error (%s): %s", chat_id, r.text)
             return None
         return r.json()["result"]["message_id"]
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — external API call, must never crash the caller
         log.warning("Telegram send failed (%s): %s", chat_id, e)
         return None
 
@@ -48,7 +48,7 @@ def send_push(subscription_json: str, title: str, body: str, url: str) -> bool:
             return False
         log.warning("Push notification failed: %s", e)
         return True
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — external API call, must never crash the caller
         log.warning("Push notification failed: %s", e)
         return True
 
@@ -71,5 +71,5 @@ def edit_telegram_message(chat_id: str, message_id: int, message: str) -> None:
             log.warning(
                 "Telegram edit failed (%s, %s): %s", chat_id, message_id, r.text
             )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — external API call, must never crash the caller
         log.warning("Telegram edit error (%s): %s", chat_id, e)

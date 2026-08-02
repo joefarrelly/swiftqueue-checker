@@ -1,6 +1,6 @@
 import sqlite3
-from contextlib import contextmanager
 from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 DB_PATH = Path(__file__).parent.parent / "data" / "swiftqueue.db"
@@ -79,5 +79,5 @@ def init_db() -> None:
         ]:
             try:
                 conn.execute(migration)
-            except Exception:
-                pass
+            except sqlite3.OperationalError:
+                pass  # column already exists
