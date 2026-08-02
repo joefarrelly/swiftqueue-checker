@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+
 from flask import Flask
 
 from app.db import init_db

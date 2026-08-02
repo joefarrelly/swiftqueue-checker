@@ -1,8 +1,9 @@
 import re
-import requests
-from bs4 import BeautifulSoup
 from datetime import datetime
 from urllib.parse import urljoin
+
+import requests
+from bs4 import BeautifulSoup
 
 _TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 
