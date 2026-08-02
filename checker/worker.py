@@ -87,7 +87,7 @@ def _store_telegram_message(
 
 
 def _expire_stale_subscriptions() -> None:
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     notifications: list[tuple[str, str]] = []
     with get_db() as conn:
         expired = conn.execute(
@@ -102,9 +102,11 @@ def _expire_stale_subscriptions() -> None:
                 (k for k, v in AREAS.items() if v == user["area_url"]),
                 user["area_url"],
             )
-            target_friendly = datetime.strptime(
-                user["target_date"], "%Y-%m-%d"
-            ).strftime("%-d %B %Y")
+            target_friendly = (
+                datetime.strptime(user["target_date"], "%Y-%m-%d")
+                .replace(tzinfo=timezone.utc)
+                .strftime("%-d %B %Y")
+            )
             subscribers = conn.execute(
                 "SELECT chat_id FROM telegram_subscribers WHERE token=?",
                 (token,),
@@ -154,7 +156,11 @@ def _poll_url(url: str, previous: dict[str, set[tuple[str, str, str]]]) -> None:
             users = _get_users_for_slot(url, slot_date)
             if not users:
                 continue
-            dt_display = datetime.strptime(slot_date, "%Y-%m-%d").strftime("%d %b %Y")
+            dt_display = (
+                datetime.strptime(slot_date, "%Y-%m-%d")
+                .replace(tzinfo=timezone.utc)
+                .strftime("%d %b %Y")
+            )
             body = f"{dt_display} at {slot_time} — {clinic}"
             log.info("New slot: %s @ %s — notifying %d user(s)", body, url, len(users))
             for user in users:
@@ -232,8 +238,10 @@ def _poll_url(url: str, previous: dict[str, set[tuple[str, str, str]]]) -> None:
                        WHERE area_url=? AND slot_date=? AND slot_time=? AND clinic=?""",
                     (url, slot_date, slot_time, clinic),
                 ).fetchall()
-                dt_display = datetime.strptime(slot_date, "%Y-%m-%d").strftime(
-                    "%d %b %Y"
+                dt_display = (
+                    datetime.strptime(slot_date, "%Y-%m-%d")
+                    .replace(tzinfo=timezone.utc)
+                    .strftime("%d %b %Y")
                 )
                 gone_body = f"{dt_display} at {slot_time} — {clinic}"
                 for msg in msgs:
@@ -256,7 +264,7 @@ def _poll_url(url: str, previous: dict[str, set[tuple[str, str, str]]]) -> None:
         previous[url] = current
         _scrape_failures[url] = 0
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — background poll loop, must never crash silently
         log.warning("Poll error for %s: %s", url, e)
         _scrape_failures[url] = _scrape_failures.get(url, 0) + 1
         if _scrape_failures[url] == _SCRAPE_FAIL_THRESHOLD and _ADMIN_CHAT_ID:
@@ -286,8 +294,10 @@ def _send_current_slots_to_telegram(token: str, chat_id: str) -> None:
                 (user["area_url"], user["target_date"]),
             ).fetchall()
         for slot in slots:
-            dt_display = datetime.strptime(slot["slot_date"], "%Y-%m-%d").strftime(
-                "%d %b %Y"
+            dt_display = (
+                datetime.strptime(slot["slot_date"], "%Y-%m-%d")
+                .replace(tzinfo=timezone.utc)
+                .strftime("%d %b %Y")
             )
             body = f"{dt_display} at {slot['slot_time']} — {slot['clinic']}"
             booking_url = slot["booking_url"] or user["area_url"]
@@ -302,7 +312,7 @@ def _send_current_slots_to_telegram(token: str, chat_id: str) -> None:
                     slot["slot_time"],
                     slot["clinic"],
                 )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — must never crash silently
         log.warning("_send_current_slots_to_telegram error: %s", e)
 
 
@@ -320,8 +330,8 @@ def _run_telegram_listener() -> None:
         results = r.json().get("result", [])
         if results:
             offset = results[-1]["update_id"] + 1
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001 — best-effort; falling back to offset 0 is fine
+        log.debug("Could not fetch initial Telegram offset: %s", e)
 
     log.info("Telegram listener started for account linking.")
     while True:
@@ -395,9 +405,11 @@ def _run_telegram_listener() -> None:
                                 ),
                                 old_user["area_url"],
                             )
-                            prev_target_friendly = datetime.strptime(
-                                old_user["target_date"], "%Y-%m-%d"
-                            ).strftime("%-d %B %Y")
+                            prev_target_friendly = (
+                                datetime.strptime(old_user["target_date"], "%Y-%m-%d")
+                                .replace(tzinfo=timezone.utc)
+                                .strftime("%-d %B %Y")
+                            )
                         else:
                             prev_area_name = None
                             prev_target_friendly = None
@@ -418,9 +430,11 @@ def _run_telegram_listener() -> None:
                     (k for k, v in AREAS.items() if v == user["area_url"]),
                     user["area_url"],
                 )
-                target_friendly = datetime.strptime(
-                    user["target_date"], "%Y-%m-%d"
-                ).strftime("%-d %B %Y")
+                target_friendly = (
+                    datetime.strptime(user["target_date"], "%Y-%m-%d")
+                    .replace(tzinfo=timezone.utc)
+                    .strftime("%-d %B %Y")
+                )
                 watching_text = (
                     f"You're watching <b>{area_name}</b>"
                     f" for slots on or before {target_friendly}."
@@ -443,7 +457,7 @@ def _run_telegram_listener() -> None:
                 else:
                     send_telegram(chat_id, f"✅ Telegram linked! {watching_text}")
                 _send_current_slots_to_telegram(token, chat_id)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — background loop, must never crash silently
             log.warning("Telegram listener error: %s", e)
             time.sleep(5)
 
