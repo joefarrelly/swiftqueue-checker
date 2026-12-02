@@ -96,7 +96,7 @@ The web UI is available at `http://localhost:5000`.
 | Coventry and Warwickshire Blood Tests (Children under 12) |
 | East London NHS Phlebotomy Clinics |
 | East Sussex Phlebotomy |
-| Frimley Health NHS Foundation Trust Bloods |
+| Frimley Health NHS Foundation Trust (Children) |
 | Hertfordshire Community NHS Trust (Adults) |
 | Hertfordshire Community NHS Trust (Children) |
 | Homerton Healthcare NHS Foundation Trust |
