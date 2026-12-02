@@ -448,19 +448,14 @@ def _send_current_slots_to_telegram(token: str, chat_id: str) -> None:
 
 
 def _run_telegram_listener() -> None:
-    """Handles /start <token> messages to link Telegram accounts."""
-    offset = 0
-    try:
-        r = requests.get(
-            f"https://api.telegram.org/bot{_TELEGRAM_TOKEN}/getUpdates",
-            timeout=10,
-        )
-        results = r.json().get("result", [])
-        if results:
-            offset = results[-1]["update_id"] + 1
-    except Exception as e:  # noqa: BLE001 — best-effort; falling back to offset 0 is fine
-        log.debug("Could not fetch initial Telegram offset: %s", e)
+    """Handles /start <token> messages to link Telegram accounts.
 
+    Starts from offset 0 so /start messages sent while the checker was down (deploys,
+    restarts) are processed rather than skipped. Telegram only keeps updates that were
+    never confirmed (for up to 24h), and each getUpdates call below confirms the previous
+    batch via `offset`, so the backlog is exactly the messages that arrived during downtime.
+    """
+    offset = 0
     log.info("Telegram listener started for account linking.")
     while True:
         try:
