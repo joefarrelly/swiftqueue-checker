@@ -146,6 +146,39 @@ def _expire_stale_subscriptions() -> None:
         send_telegram(chat_id, msg)
 
 
+def _prune_stale_slots(previous: dict[str, set[tuple[str, str, str]]]) -> None:
+    """Drop slots that can no longer matter, from the DB and from the checker's memory.
+
+    Removes slots dated before today and slots for URLs nobody actively watches. Each DB
+    delete is one statement with a subquery, so a sign-up landing mid-prune can't lose the
+    slots its immediate scrape just seeded. Forgetting unwatched URLs in `previous` makes a
+    later re-subscribe reload that URL's state from the DB instead of diffing against a
+    stale in-memory set (which would re-announce every current slot as new).
+    """
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    with get_db() as conn:
+        past = conn.execute(
+            "DELETE FROM active_slots WHERE slot_date < ?", (today,)
+        ).rowcount
+        conn.execute("DELETE FROM telegram_messages WHERE slot_date < ?", (today,))
+        unwatched = conn.execute(
+            """DELETE FROM active_slots
+               WHERE url NOT IN (SELECT area_url FROM users WHERE active=1)"""
+        ).rowcount
+        watched = {
+            r["area_url"]
+            for r in conn.execute("SELECT DISTINCT area_url FROM users WHERE active=1")
+        }
+    for url in previous.keys() - watched:
+        del previous[url]
+    for url, slots in previous.items():
+        previous[url] = {slot for slot in slots if slot[0] >= today}
+    if past or unwatched:
+        log.info(
+            "Pruned %d past slot(s) and %d slot(s) nobody watches", past, unwatched
+        )
+
+
 # ── Poll ──────────────────────────────────────────────────────────────────────
 
 
@@ -684,6 +717,7 @@ def main() -> None:
         now = time.time()
         if now - last_expiry >= CHECK_EVERY:
             _expire_stale_subscriptions()
+            _prune_stale_slots(previous)
             last_expiry = now
         _sync_schedule(next_due, set(_get_watched_urls()), now)
         _poll_due(next_due, previous, now, throttle)

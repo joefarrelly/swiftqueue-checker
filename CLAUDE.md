@@ -85,4 +85,4 @@ docker compose up
 - SQLite WAL mode is enabled so both services can read/write concurrently without locking
 - Telegram linking is per-token; multiple chat_ids can link via a shareable `/start <token>` link
 - Re-subscribing after unsubscribing creates a new token — Telegram must be re-linked
-- Subscription expiry runs at the top of every checker cycle; expired subscriptions are deactivated and Telegram accounts notified
+- Once a minute the checker expires subscriptions past their target date (Telegram accounts notified) and prunes past or unwatched slots
