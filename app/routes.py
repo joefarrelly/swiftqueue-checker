@@ -11,7 +11,7 @@ from flask import Blueprint, jsonify, render_template, request
 from app.areas import AREAS
 from app.db import get_db, parse_clinics
 from app.notifications import send_telegram
-from app.polling import CHECK_EVERY, poll_phase
+from app.polling import CHECK_EVERY, poll_phase, service_paused
 from app.scraper import fetch_clinics, fetch_slots
 
 log = logging.getLogger(__name__)
@@ -51,6 +51,7 @@ def index():
         areas=AREAS,
         telegram_bot=os.environ.get("TELEGRAM_BOT_USERNAME", ""),
         vapid_public_key=current_app.config.get("VAPID_PUBLIC_KEY", ""),
+        service_paused=service_paused(),
     )
 
 
@@ -59,6 +60,8 @@ def clinics():
     area_url = request.args.get("area_url", "").strip()
     if area_url not in AREAS.values():
         return jsonify({"error": "Invalid area"}), 400
+    if service_paused():
+        return jsonify({"clinics": [], "error": "paused"})
     try:
         names = fetch_clinics(area_url)
     except (requests.RequestException, ValueError) as e:
@@ -69,6 +72,8 @@ def clinics():
 
 @bp.route("/register", methods=["POST"])
 def register():
+    if service_paused():
+        return jsonify({"error": "New sign-ups are paused at the moment."}), 503
     data = request.get_json(silent=True) or {}
     area_url = data.get("area_url", "").strip()
     target_date = data.get("target_date", "").strip()

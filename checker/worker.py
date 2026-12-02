@@ -12,7 +12,7 @@ import requests
 from app.areas import AREAS
 from app.db import get_db, init_db, parse_clinics
 from app.notifications import edit_telegram_message, send_push, send_telegram
-from app.polling import CHECK_EVERY, next_poll_at, throttle_pause
+from app.polling import CHECK_EVERY, next_poll_at, service_paused, throttle_pause
 from app.scraper import fetch_slots
 
 log = logging.getLogger(__name__)
@@ -707,6 +707,11 @@ def main() -> None:
 
     next_due: dict[str, float] = {}
     throttle = _Throttle()
+    paused = service_paused()
+    if paused:
+        log.warning(
+            "SERVICE_PAUSED is set — not polling SwiftQueue (expiry and Telegram still run)"
+        )
     last_expiry = 0.0
     while True:
         now = time.time()
@@ -714,8 +719,9 @@ def main() -> None:
             _expire_stale_subscriptions()
             _prune_stale_slots(previous)
             last_expiry = now
-        _sync_schedule(next_due, set(_get_watched_urls()), now)
-        _poll_due(next_due, previous, now, throttle)
+        if not paused:
+            _sync_schedule(next_due, set(_get_watched_urls()), now)
+            _poll_due(next_due, previous, now, throttle)
         time.sleep(1)
 
 

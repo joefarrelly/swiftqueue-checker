@@ -434,9 +434,9 @@ function showUnregisteredState() {
     resetClinicPicker();
 
     const btn = document.getElementById("submit-btn");
-    btn.textContent = "Get Notified";
+    btn.textContent = SERVICE_PAUSED ? "Sign-ups paused" : "Get Notified";
     btn.className = "btn-primary";
-    btn.disabled = false;
+    btn.disabled = SERVICE_PAUSED;
 
     const telegramBtn = document.getElementById("telegram-link");
     if (telegramBtn) telegramBtn.hidden = true;
@@ -524,6 +524,12 @@ document.getElementById("register-form").addEventListener("submit", (e) => {
 });
 
 // ── Restore state on page load ────────────────────────────────────────────────
+
+if (SERVICE_PAUSED) {
+    const btn = document.getElementById("submit-btn");
+    btn.textContent = "Sign-ups paused";
+    btn.disabled = true;
+}
 
 const existingToken = localStorage.getItem("swiftqueue_token");
 if (existingToken) {
