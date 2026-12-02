@@ -1,9 +1,15 @@
+import json
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
 DB_PATH = Path(__file__).parent.parent / "data" / "swiftqueue.db"
+
+
+def parse_clinics(value: str | None) -> set[str] | None:
+    """Return the set of allowed clinic names, or None if unrestricted (all clinics)."""
+    return set(json.loads(value)) if value else None
 
 
 @contextmanager
@@ -76,6 +82,7 @@ def init_db() -> None:
         for migration in [
             "ALTER TABLE active_slots ADD COLUMN booking_url TEXT DEFAULT ''",
             "ALTER TABLE users ADD COLUMN push_subscription TEXT",
+            "ALTER TABLE users ADD COLUMN clinics TEXT",
         ]:
             try:
                 conn.execute(migration)

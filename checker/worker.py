@@ -4,12 +4,12 @@ import logging
 import os
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import requests
 
 from app.areas import AREAS
-from app.db import get_db, init_db
+from app.db import get_db, init_db, parse_clinics
 from app.notifications import edit_telegram_message, send_push, send_telegram
 from app.scraper import fetch_slots
 
@@ -48,13 +48,16 @@ def _get_watched_urls() -> list[str]:
     return [row["area_url"] for row in rows]
 
 
-def _get_users_for_slot(url: str, slot_date: str) -> list[dict]:
+def _get_users_for_slot(url: str, slot_date: str, clinic: str) -> list[dict]:
     with get_db() as conn:
         rows = conn.execute(
             "SELECT * FROM users WHERE area_url=? AND target_date>=? AND active=1",
             (url, slot_date),
         ).fetchall()
-    return [dict(row) for row in rows]
+    users = [dict(row) for row in rows]
+    return [
+        u for u in users if (c := parse_clinics(u["clinics"])) is None or clinic in c
+    ]
 
 
 def _telegram_message_text(body: str, url: str) -> str:
@@ -87,7 +90,7 @@ def _store_telegram_message(
 
 
 def _expire_stale_subscriptions() -> None:
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
     notifications: list[tuple[str, str]] = []
     with get_db() as conn:
         expired = conn.execute(
@@ -104,7 +107,7 @@ def _expire_stale_subscriptions() -> None:
             )
             target_friendly = (
                 datetime.strptime(user["target_date"], "%Y-%m-%d")
-                .replace(tzinfo=timezone.utc)
+                .replace(tzinfo=UTC)
                 .strftime("%-d %B %Y")
             )
             subscribers = conn.execute(
@@ -150,15 +153,15 @@ def _poll_url(url: str, previous: dict[str, set[tuple[str, str, str]]]) -> None:
         prev = previous[url]
         new_slots = current - prev
         gone_slots = prev - current
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
 
         for slot_date, slot_time, clinic in sorted(new_slots):
-            users = _get_users_for_slot(url, slot_date)
+            users = _get_users_for_slot(url, slot_date, clinic)
             if not users:
                 continue
             dt_display = (
                 datetime.strptime(slot_date, "%Y-%m-%d")
-                .replace(tzinfo=timezone.utc)
+                .replace(tzinfo=UTC)
                 .strftime("%d %b %Y")
             )
             body = f"{dt_display} at {slot_time} — {clinic}"
@@ -240,7 +243,7 @@ def _poll_url(url: str, previous: dict[str, set[tuple[str, str, str]]]) -> None:
                 ).fetchall()
                 dt_display = (
                     datetime.strptime(slot_date, "%Y-%m-%d")
-                    .replace(tzinfo=timezone.utc)
+                    .replace(tzinfo=UTC)
                     .strftime("%d %b %Y")
                 )
                 gone_body = f"{dt_display} at {slot_time} — {clinic}"
@@ -282,7 +285,7 @@ def _send_current_slots_to_telegram(token: str, chat_id: str) -> None:
     try:
         with get_db() as conn:
             user = conn.execute(
-                "SELECT area_url, target_date FROM users WHERE token=? AND active=1",
+                "SELECT area_url, target_date, clinics FROM users WHERE token=? AND active=1",
                 (token,),
             ).fetchone()
             if not user:
@@ -293,10 +296,21 @@ def _send_current_slots_to_telegram(token: str, chat_id: str) -> None:
                    ORDER BY slot_date, slot_time""",
                 (user["area_url"], user["target_date"]),
             ).fetchall()
+        clinics = parse_clinics(user["clinics"])
+        if clinics is not None:
+            slots = [s for s in slots if s["clinic"] in clinics]
+        log.info(
+            "Sending %d existing slot(s) to newly linked chat %s (token=%s, target_date=%s): %s",
+            len(slots),
+            chat_id,
+            token,
+            user["target_date"],
+            [(s["slot_date"], s["slot_time"], s["clinic"]) for s in slots],
+        )
         for slot in slots:
             dt_display = (
                 datetime.strptime(slot["slot_date"], "%Y-%m-%d")
-                .replace(tzinfo=timezone.utc)
+                .replace(tzinfo=UTC)
                 .strftime("%d %b %Y")
             )
             body = f"{dt_display} at {slot['slot_time']} — {slot['clinic']}"
@@ -365,7 +379,7 @@ def _run_telegram_listener() -> None:
                     continue
                 with get_db() as conn:
                     user = conn.execute(
-                        "SELECT area_url, target_date FROM users WHERE token=? AND active=1",
+                        "SELECT area_url, target_date, clinics FROM users WHERE token=? AND active=1",
                         (token,),
                     ).fetchone()
                     if not user:
@@ -407,7 +421,7 @@ def _run_telegram_listener() -> None:
                             )
                             prev_target_friendly = (
                                 datetime.strptime(old_user["target_date"], "%Y-%m-%d")
-                                .replace(tzinfo=timezone.utc)
+                                .replace(tzinfo=UTC)
                                 .strftime("%-d %B %Y")
                             )
                         else:
@@ -432,12 +446,18 @@ def _run_telegram_listener() -> None:
                 )
                 target_friendly = (
                     datetime.strptime(user["target_date"], "%Y-%m-%d")
-                    .replace(tzinfo=timezone.utc)
+                    .replace(tzinfo=UTC)
                     .strftime("%-d %B %Y")
+                )
+                clinics = parse_clinics(user["clinics"])
+                clinic_suffix = (
+                    f" ({len(clinics)} clinic{'' if len(clinics) == 1 else 's'} selected)"
+                    if clinics
+                    else ""
                 )
                 watching_text = (
                     f"You're watching <b>{area_name}</b>"
-                    f" for slots on or before {target_friendly}."
+                    f" for slots on or before {target_friendly}{clinic_suffix}."
                 )
                 if already_linked:
                     send_telegram(chat_id, f"ℹ️ Already linked! {watching_text}")

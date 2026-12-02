@@ -14,7 +14,7 @@ SwiftQueue Checker is a web app that watches SwiftQueue for appointment slots be
 
 ## How it works
 
-- Register via the web UI: search for your area and set a target date
+- Register via the web UI: search for your area, optionally pick specific clinics within it, and set a target date
 - Available slots matching your criteria appear on the page and update automatically, with a live "last checked" indicator
 - Optionally link a Telegram account to receive alerts directly in Telegram
 - Multiple Telegram accounts can link to the same registration — share the link with anyone who should also get notified
