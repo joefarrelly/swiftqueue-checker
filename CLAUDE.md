@@ -8,7 +8,7 @@ Live at [queue4me.uk](https://queue4me.uk).
 
 - Users register via web UI: pick an area, optionally narrow to specific clinics, set a target date
 - On first registration for an area, immediately scrapes SwiftQueue for available slots and seeds `area_meta`
-- Checker polls each watched URL every 60s at its own fixed second of the minute (see `app/polling.py`); backs off on 403/429
+- Checker polls each watched URL every 60s at its own fixed second of the minute (see `app/polling.py`); any 403/429 pauses all polling with exponential backoff
 - Available slots matching a user's criteria shown on the page, auto-refreshed (synced to scrape cycle)
 - Slot card shows a live "Checked Xs ago" indicator that ticks every second
 - Toast notification on page when a new slot appears

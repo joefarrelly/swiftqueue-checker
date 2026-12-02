@@ -4,6 +4,7 @@ import logging
 import os
 import threading
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import requests
@@ -11,7 +12,7 @@ import requests
 from app.areas import AREAS
 from app.db import get_db, init_db, parse_clinics
 from app.notifications import edit_telegram_message, send_push, send_telegram
-from app.polling import CHECK_EVERY, THROTTLE_BACKOFF_CYCLES, next_poll_at
+from app.polling import CHECK_EVERY, next_poll_at, throttle_pause
 from app.scraper import fetch_slots
 
 log = logging.getLogger(__name__)
@@ -540,25 +541,72 @@ def _sync_schedule(next_due: dict[str, float], watched: set[str], now: float) ->
         next_due[url] = next_poll_at(url, now)
 
 
+@dataclass
+class _Throttle:
+    """IP-wide backoff state: how many throttled polls in a row, and when polling resumes."""
+
+    strikes: int = 0
+    paused_until: float = 0.0
+
+
+def _enter_backoff(throttle: _Throttle, url: str) -> None:
+    throttle.strikes += 1
+    pause = throttle_pause(throttle.strikes)
+    throttle.paused_until = time.time() + pause
+    log.warning(
+        "Throttled by SwiftQueue on %s (strike %d) — pausing all polling for %ds",
+        url,
+        throttle.strikes,
+        pause,
+    )
+    if throttle.strikes == 1 and _ADMIN_CHAT_ID:
+        send_telegram(
+            _ADMIN_CHAT_ID,
+            f"🚫 <b>SwiftQueue is blocking us</b> (HTTP 403/429 on {url}).\n\n"
+            "All polling is paused with backoff (2 → 30 min) until a request succeeds.",
+        )
+
+
+def _leave_backoff(throttle: _Throttle) -> None:
+    log.info(
+        "SwiftQueue unblocked after %d strike(s) — resuming polling", throttle.strikes
+    )
+    if _ADMIN_CHAT_ID:
+        send_telegram(
+            _ADMIN_CHAT_ID,
+            f"✅ <b>SwiftQueue unblocked</b> after {throttle.strikes} throttled attempt(s). "
+            "Polling has resumed.",
+        )
+    throttle.strikes = 0
+
+
 def _poll_due(
     next_due: dict[str, float],
     previous: dict[str, set[tuple[str, str, str]]],
     now: float,
+    throttle: _Throttle,
 ) -> None:
-    """Poll every URL whose time has come, then book its next slot on the same phase.
+    """Poll every URL whose time has come, then book its next poll on the same phase.
 
-    A throttled URL (403/429) skips THROTTLE_BACKOFF_CYCLES extra cycles so we stop
-    hammering SwiftQueue while it is rate-limiting us.
+    While paused by `throttle`, nothing is polled. A URL that missed its slot by more than a
+    cycle (after a pause or a run of slow polls) is moved to its next phase instead of polled
+    late, so resuming never bursts the backlog at SwiftQueue; the first URL to reach its phase
+    acts as the probe. One throttled response pauses everything: blocks are per IP.
     """
+    if now < throttle.paused_until:
+        return
     due = sorted((at, url) for url, at in next_due.items() if at <= now)
-    for _at, url in due:
+    for at, url in due:
+        if at < now - CHECK_EVERY:
+            next_due[url] = next_poll_at(url, now)
+            continue
         throttled = _poll_and_record(url, previous)
         next_due[url] = next_poll_at(url, time.time())
         if throttled:
-            next_due[url] += THROTTLE_BACKOFF_CYCLES * CHECK_EVERY
-            log.warning(
-                "Throttled on %s — backing off %d cycles", url, THROTTLE_BACKOFF_CYCLES
-            )
+            _enter_backoff(throttle, url)
+            return
+        if throttle.strikes:
+            _leave_backoff(throttle)
 
 
 def main() -> None:
@@ -588,6 +636,7 @@ def main() -> None:
         ).start()
 
     next_due: dict[str, float] = {}
+    throttle = _Throttle()
     last_expiry = 0.0
     while True:
         now = time.time()
@@ -595,7 +644,7 @@ def main() -> None:
             _expire_stale_subscriptions()
             last_expiry = now
         _sync_schedule(next_due, set(_get_watched_urls()), now)
-        _poll_due(next_due, previous, now)
+        _poll_due(next_due, previous, now, throttle)
         time.sleep(1)
 
 
