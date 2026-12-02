@@ -74,6 +74,7 @@ docker compose up
 | `TELEGRAM_TOKEN` | No | Bot token — enables Telegram alerts |
 | `TELEGRAM_BOT_USERNAME` | No | e.g. `MySwiftQueueBot` — shows Telegram link button in UI |
 | `ADMIN_CHAT_ID` | No | Your Telegram chat ID — receives alert if a URL fails to scrape 3 times in a row |
+| `SERVICE_PAUSED` | No | `true` = no SwiftQueue polling, sign-ups closed, banner shown (see `service_paused()`) |
 
 ## Notes
 

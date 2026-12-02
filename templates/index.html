@@ -18,6 +18,11 @@
 <main>
     <h1>SwiftQueue Checker</h1>
     <p class="subtitle">Get an alert the moment a blood test appointment cancellation opens up before your chosen date.</p>
+    {% if service_paused %}
+    <div class="pause-banner" role="status">
+        <strong>Alerts are paused.</strong> We can't check SwiftQueue for new appointments at the moment, so we're not taking new sign-ups and existing alerts are on hold. Please book directly on SwiftQueue in the meantime. We'll turn this back on as soon as we can.
+    </div>
+    {% endif %}
     <p class="intro">SwiftQueue is the booking system NHS trusts use for blood tests. Slots are often weeks out, but cancellations come up regularly. This tool watches SwiftQueue for you and alerts you when one appears — so you can book it before anyone else does.</p>
 
     <div class="tab-list" role="tablist">
@@ -63,7 +68,7 @@
     </div>
 
     <form id="register-form" novalidate>
-        <div id="form-fields">
+        <div id="form-fields"{% if service_paused %} inert{% endif %}>
             <div class="field">
                 <label for="area-search">Area</label>
                 <p class="hint-text">Shown on the form or letter your GP gave you</p>
@@ -133,6 +138,7 @@
 
 <script>
     const TELEGRAM_BOT = {{ telegram_bot | tojson }};
+    const SERVICE_PAUSED = {{ service_paused | tojson }};
     const VAPID_PUBLIC_KEY = {{ vapid_public_key | tojson }};
 </script>
 <script src="/static/app.js"></script>

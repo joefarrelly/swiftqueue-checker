@@ -6,6 +6,7 @@ the minute instead of bursting together, and a URL keeps the same phase across r
 and as other URLs come and go.
 """
 
+import os
 import zlib
 
 CHECK_EVERY = 60
@@ -33,3 +34,14 @@ def throttle_pause(strikes: int) -> int:
     a rate-based block expire instead of being renewed by requests sent into it.
     """
     return min(THROTTLE_PAUSE_MIN * 2 ** (strikes - 1), THROTTLE_PAUSE_MAX)
+
+
+def service_paused() -> bool:
+    """True when SERVICE_PAUSED is set: no SwiftQueue requests, no new sign-ups.
+
+    An operational kill switch for when SwiftQueue is unreachable for a long time. The
+    checker keeps expiring subscriptions and linking Telegram; the web app shows a banner,
+    refuses new registrations, and still lets existing subscribers view or unsubscribe.
+    Flip it with an env change and a container restart, no deploy needed.
+    """
+    return os.environ.get("SERVICE_PAUSED", "").strip().lower() in ("1", "true", "yes")

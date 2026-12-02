@@ -165,6 +165,22 @@ input[type="date"]:focus {
     margin-top: 0.25rem;
 }
 
+#form-fields[inert] {
+    opacity: 0.5;
+}
+
+.pause-banner {
+    background: #fef3c7;
+    border: 1px solid #f59e0b;
+    border-left-width: 4px;
+    color: #78350f;
+    border-radius: 6px;
+    padding: 0.875rem 1rem;
+    margin: 1rem 0;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+}
+
 #error-msg {
     color: #dc2626;
     font-size: 0.875rem;
