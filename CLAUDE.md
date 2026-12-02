@@ -6,7 +6,7 @@ Live at [queue4me.uk](https://queue4me.uk).
 
 ## What it does
 
-- Users register via web UI: pick an area, set a target date
+- Users register via web UI: pick an area, optionally narrow to specific clinics, set a target date
 - On first registration for an area, immediately scrapes SwiftQueue for available slots and seeds `area_meta`
 - Checker polls all watched URLs every 60s (staggered, one per second)
 - Available slots matching a user's criteria shown on the page, auto-refreshed (synced to scrape cycle)
@@ -33,7 +33,7 @@ Two Docker services sharing a SQLite database (`data/swiftqueue.db`) via a named
 - `app/areas.py` — curated dict of `{name: url}` for the area dropdown
 - `app/scraper.py` — `fetch_slots(url)` HTML parser (if SwiftQueue changes structure, check here)
 - `app/notifications.py` — `send_telegram()` and `edit_telegram_message()` via Bot API
-- `app/routes.py` — Flask routes: `/`, `/register`, `/slots/<token>`, `/registration/<token>`, `/unsubscribe/<token>`, `/status`
+- `app/routes.py` — Flask routes: `/`, `/clinics`, `/register`, `/slots/<token>`, `/registration/<token>`, `/unsubscribe/<token>`, `/status`
 - `checker/worker.py` — polling loop, slot diffing, subscription expiry, Telegram notifications, account-linking listener
 - `static/app.js` — registration form, slot polling, "Checked Xs ago" status, toast notifications, Telegram UI
 - `templates/index.html` — main page: Register tab and How it works tab
@@ -41,7 +41,7 @@ Two Docker services sharing a SQLite database (`data/swiftqueue.db`) via a named
 
 ## DB schema
 
-- `users` — token, area_url, target_date, active
+- `users` — token, area_url, target_date, active, clinics (JSON list; NULL = all clinics)
 - `active_slots` — url, slot_date, slot_time, clinic (currently available slots per URL)
 - `area_meta` — url, last_scraped_at (used by frontend to sync poll timing to scrape cycle)
 - `telegram_subscribers` — token, chat_id, UNIQUE(token, chat_id) — multiple accounts per subscription

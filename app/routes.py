@@ -3,12 +3,13 @@ import logging
 import os
 import secrets
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
+import requests
 from flask import Blueprint, jsonify, render_template, request
 
 from app.areas import AREAS
-from app.db import get_db
+from app.db import get_db, parse_clinics
 from app.notifications import send_telegram
 from app.scraper import fetch_slots
 
@@ -52,26 +53,46 @@ def index():
     )
 
 
+@bp.route("/clinics")
+def clinics():
+    area_url = request.args.get("area_url", "").strip()
+    if area_url not in AREAS.values():
+        return jsonify({"error": "Invalid area"}), 400
+    try:
+        slots = fetch_slots(area_url)
+    except requests.RequestException as e:
+        log.warning("Clinic list scrape failed for %s: %s", area_url, e)
+        return jsonify({"clinics": [], "error": "scrape_failed"})
+    names = sorted({clinic for _dt, _t, clinic, _u in slots})
+    return jsonify({"clinics": names})
+
+
 @bp.route("/register", methods=["POST"])
 def register():
     data = request.get_json(silent=True) or {}
     area_url = data.get("area_url", "").strip()
     target_date = data.get("target_date", "").strip()
+    clinics_in = data.get("clinics")
 
     if area_url not in AREAS.values():
         return jsonify({"error": "Invalid area"}), 400
     try:
-        target_dt = datetime.strptime(target_date, "%Y-%m-%d").replace(
-            tzinfo=timezone.utc
-        )
+        target_dt = datetime.strptime(target_date, "%Y-%m-%d").replace(tzinfo=UTC)
     except ValueError:
         return jsonify({"error": "Invalid date — use YYYY-MM-DD"}), 400
+    if clinics_in is not None and (
+        not isinstance(clinics_in, list)
+        or not clinics_in
+        or not all(isinstance(c, str) for c in clinics_in)
+    ):
+        return jsonify({"error": "Invalid clinics"}), 400
+    clinics_json = json.dumps(clinics_in) if clinics_in else None
 
     token = secrets.token_urlsafe(32)
     with get_db() as conn:
         conn.execute(
-            "INSERT INTO users (token, area_url, target_date) VALUES (?,?,?)",
-            (token, area_url, target_date),
+            "INSERT INTO users (token, area_url, target_date, clinics) VALUES (?,?,?,?)",
+            (token, area_url, target_date, clinics_json),
         )
 
     with get_db() as conn:
@@ -93,7 +114,7 @@ def register():
 def registration(token: str):
     with get_db() as conn:
         user = conn.execute(
-            "SELECT area_url, target_date FROM users WHERE token=? AND active=1",
+            "SELECT area_url, target_date, clinics FROM users WHERE token=? AND active=1",
             (token,),
         ).fetchone()
     if not user:
@@ -111,12 +132,14 @@ def registration(token: str):
             "SELECT push_subscription FROM users WHERE token=? AND active=1", (token,)
         ).fetchone()
         push_subscribed = bool(push_row and push_row["push_subscription"])
+    clinics_set = parse_clinics(user["clinics"])
     return jsonify(
         {
             "area_name": area_name,
             "target_date": user["target_date"],
             "telegram_linked": telegram_linked,
             "push_subscribed": push_subscribed,
+            "clinics": sorted(clinics_set) if clinics_set else None,
         }
     )
 
@@ -141,7 +164,7 @@ def status():
 def slots(token: str):
     with get_db() as conn:
         user = conn.execute(
-            "SELECT area_url, target_date FROM users WHERE token=? AND active=1",
+            "SELECT area_url, target_date, clinics FROM users WHERE token=? AND active=1",
             (token,),
         ).fetchone()
         if not user:
@@ -162,9 +185,13 @@ def slots(token: str):
                 "SELECT 1 FROM telegram_subscribers WHERE token=?", (token,)
             ).fetchone()
         )
+    clinics_set = parse_clinics(user["clinics"])
+    matching = [
+        dict(r) for r in rows if clinics_set is None or r["clinic"] in clinics_set
+    ]
     return jsonify(
         {
-            "slots": [dict(r) for r in rows],
+            "slots": matching,
             "last_scraped_at": meta["last_scraped_at"] if meta else None,
             "telegram_linked": telegram_linked,
         }
@@ -231,7 +258,7 @@ def unsubscribe(token: str):
 
         target_friendly = (
             _dt.strptime(user["target_date"], "%Y-%m-%d")
-            .replace(tzinfo=timezone.utc)
+            .replace(tzinfo=UTC)
             .strftime("%-d %B %Y")
         )
         for chat_id in subscribers:
@@ -259,7 +286,7 @@ def _notify_existing_slots(
     try:
         if scrape_now:
             slots = fetch_slots(area_url)
-            now = datetime.now(timezone.utc).isoformat()
+            now = datetime.now(UTC).isoformat()
             rows = []
             with get_db() as conn:
                 for dt, slot_time, clinic, booking_url in slots:
