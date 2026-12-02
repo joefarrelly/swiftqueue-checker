@@ -12,7 +12,7 @@ AREAS: dict[str, str] = {
     "Coventry and Warwickshire Blood Tests (Children under 12)": f"{_SQ}/uhcw.php?group=Coventry_child",
     "East London NHS Phlebotomy Clinics": f"{_SQ}/elft.php",
     "East Sussex Phlebotomy": f"{_SQ}/east_sussex_phlebotomy.php",
-    "Frimley Health NHS Foundation Trust Bloods": f"{_SQ}/fhftpaeds.php",
+    "Frimley Health NHS Foundation Trust (Children)": f"{_SQ}/fhftpaeds.php",
     "Hertfordshire Community NHS Trust (Adults)": f"{_SQ}/hertfordshire.php?group=HertF_Adult",
     "Hertfordshire Community NHS Trust (Children)": f"{_SQ}/hertfordshire.php?group=HertF_Child",
     "Homerton Healthcare NHS Foundation Trust": f"{_SQ}/homerton.php",
