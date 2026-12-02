@@ -1,5 +1,12 @@
 AREAS: dict[str, str] = {
     "Barking, Havering and Redbridge University Hospitals": "https://www.swiftqueue.co.uk/bhr.php",
+    "Barts Health GP Referral (Whipps Cross, Wanstead, Loughton)": (
+        "https://www.swiftqueue.co.uk/bartshealth.php?group=BARTSGP"
+    ),
+    "Barts Health Hospital Outpatients (Whipps Cross)": (
+        "https://www.swiftqueue.co.uk/bartshealth.php?group=BARTSH"
+    ),
+    "Bromley GP Alliance Clinic Network": "https://www.swiftqueue.co.uk/bromley.php",
     "Buckinghamshire Healthcare NHS Trust": "https://www.swiftqueue.co.uk/buckinghamshire.php",
     "Coventry and Warwickshire Blood Tests": "https://www.swiftqueue.co.uk/uhcw.php?group=Coventry_adult",
     "East London NHS Phlebotomy Clinics": "https://www.swiftqueue.co.uk/elft.php",

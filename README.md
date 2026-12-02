@@ -81,11 +81,14 @@ The web UI is available at `http://localhost:5000`.
 
 ## Available locations
 
-32 areas currently supported. The area dropdown on the page is searchable — start typing to filter.
+35 areas currently supported. The area dropdown on the page is searchable — start typing to filter.
 
 | Area |
 |------|
 | Barking, Havering and Redbridge University Hospitals |
+| Barts Health GP Referral (Whipps Cross, Wanstead, Loughton) |
+| Barts Health Hospital Outpatients (Whipps Cross) |
+| Bromley GP Alliance Clinic Network |
 | Buckinghamshire Healthcare NHS Trust |
 | Coventry and Warwickshire Blood Tests |
 | East London NHS Phlebotomy Clinics |
