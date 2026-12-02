@@ -11,6 +11,7 @@ from flask import Blueprint, jsonify, render_template, request
 from app.areas import AREAS
 from app.db import get_db, parse_clinics
 from app.notifications import send_telegram
+from app.polling import CHECK_EVERY, poll_phase
 from app.scraper import fetch_clinics, fetch_slots
 
 log = logging.getLogger(__name__)
@@ -145,18 +146,47 @@ def registration(token: str):
 
 @bp.route("/status")
 def status():
+    """Admin view: one row per watched source with poll health, plus all tracked slots."""
     with get_db() as conn:
-        watched = conn.execute(
-            """SELECT area_url, COUNT(*) as user_count
-               FROM users WHERE active=1
-               GROUP BY area_url"""
+        rows = conn.execute(
+            """SELECT u.area_url AS url, COUNT(*) AS subscribers,
+                      m.last_scraped_at, m.last_attempt_at, m.last_error,
+                      COALESCE(m.consecutive_failures, 0) AS failures, m.last_duration_ms,
+                      (SELECT COUNT(*) FROM active_slots s WHERE s.url = u.area_url) AS slots
+               FROM users u LEFT JOIN area_meta m ON m.url = u.area_url
+               WHERE u.active = 1
+               GROUP BY u.area_url"""
         ).fetchall()
         slots = conn.execute(
             """SELECT url, slot_date, slot_time, clinic, first_seen_at, seen_at
                FROM active_slots
-               ORDER BY url, slot_date, slot_time"""
+               ORDER BY slot_date, slot_time"""
         ).fetchall()
-    return render_template("status.html", watched=watched, slots=slots)
+    names = {url: name for name, url in AREAS.items()}
+    now = datetime.now(UTC)
+    sources = sorted(
+        (
+            {
+                **dict(r),
+                "name": names.get(r["url"], r["url"]),
+                "phase": poll_phase(r["url"]),
+                "last_ok_ago": _seconds_since(r["last_scraped_at"], now),
+            }
+            for r in rows
+        ),
+        key=lambda s: (-s["failures"], s["phase"]),
+    )
+    return render_template(
+        "status.html",
+        sources=sources,
+        slots=[{**dict(s), "name": names.get(s["url"], s["url"])} for s in slots],
+        check_every=CHECK_EVERY,
+        failing=sum(1 for s in sources if s["failures"]),
+    )
+
+
+def _seconds_since(iso: str | None, now: datetime) -> int | None:
+    return int((now - datetime.fromisoformat(iso)).total_seconds()) if iso else None
 
 
 @bp.route("/slots/<token>")
@@ -304,7 +334,8 @@ def _notify_existing_slots(
                         }
                     )
                 conn.execute(
-                    "INSERT OR REPLACE INTO area_meta (url, last_scraped_at) VALUES (?,?)",
+                    """INSERT INTO area_meta (url, last_scraped_at) VALUES (?,?)
+                       ON CONFLICT(url) DO UPDATE SET last_scraped_at=excluded.last_scraped_at""",
                     (area_url, now),
                 )
             log.info("Immediate scrape for %s found %d slot(s)", area_url, len(rows))

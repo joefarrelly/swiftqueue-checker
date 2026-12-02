@@ -11,16 +11,14 @@ import requests
 from app.areas import AREAS
 from app.db import get_db, init_db, parse_clinics
 from app.notifications import edit_telegram_message, send_push, send_telegram
+from app.polling import CHECK_EVERY, THROTTLE_BACKOFF_CYCLES, next_poll_at
 from app.scraper import fetch_slots
 
 log = logging.getLogger(__name__)
 
 _TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 _ADMIN_CHAT_ID = os.environ.get("ADMIN_CHAT_ID", "")
-_CHECK_EVERY = 60
 _SCRAPE_FAIL_THRESHOLD = 3
-
-_scrape_failures: dict[str, int] = {}
 
 
 # ── DB helpers ────────────────────────────────────────────────────────────────
@@ -137,144 +135,193 @@ def _expire_stale_subscriptions() -> None:
 
 
 def _poll_url(url: str, previous: dict[str, set[tuple[str, str, str]]]) -> None:
-    try:
-        slots = fetch_slots(url)
-        current = {(dt.strftime("%Y-%m-%d"), t, c) for dt, t, c, _u in slots}
-        booking_urls = {(dt.strftime("%Y-%m-%d"), t, c): _u for dt, t, c, _u in slots}
-        if url not in previous:
-            with get_db() as conn:
-                rows = conn.execute(
-                    "SELECT slot_date, slot_time, clinic FROM active_slots WHERE url=?",
-                    (url,),
-                ).fetchall()
-            previous[url] = {
-                (r["slot_date"], r["slot_time"], r["clinic"]) for r in rows
-            }
-        prev = previous[url]
-        new_slots = current - prev
-        gone_slots = prev - current
-        now = datetime.now(UTC).isoformat()
+    """Scrape `url`, diff against `previous`, notify users, and persist slot state."""
+    slots = fetch_slots(url)
+    current = {(dt.strftime("%Y-%m-%d"), t, c) for dt, t, c, _u in slots}
+    booking_urls = {(dt.strftime("%Y-%m-%d"), t, c): _u for dt, t, c, _u in slots}
+    if url not in previous:
+        with get_db() as conn:
+            rows = conn.execute(
+                "SELECT slot_date, slot_time, clinic FROM active_slots WHERE url=?",
+                (url,),
+            ).fetchall()
+        previous[url] = {(r["slot_date"], r["slot_time"], r["clinic"]) for r in rows}
+    prev = previous[url]
+    new_slots = current - prev
+    gone_slots = prev - current
+    now = datetime.now(UTC).isoformat()
 
-        for slot_date, slot_time, clinic in sorted(new_slots):
-            users = _get_users_for_slot(url, slot_date, clinic)
-            if not users:
-                continue
+    for slot_date, slot_time, clinic in sorted(new_slots):
+        users = _get_users_for_slot(url, slot_date, clinic)
+        if not users:
+            continue
+        dt_display = (
+            datetime.strptime(slot_date, "%Y-%m-%d")
+            .replace(tzinfo=UTC)
+            .strftime("%d %b %Y")
+        )
+        body = f"{dt_display} at {slot_time} — {clinic}"
+        log.info("New slot: %s @ %s — notifying %d user(s)", body, url, len(users))
+        for user in users:
+            with get_db() as conn:
+                subscribers = conn.execute(
+                    "SELECT chat_id FROM telegram_subscribers WHERE token=?",
+                    (user["token"],),
+                ).fetchall()
+            booking_url = booking_urls.get((slot_date, slot_time, clinic), url)
+            for sub in subscribers:
+                msg_id = send_telegram(
+                    sub["chat_id"], _telegram_message_text(body, booking_url)
+                )
+                if msg_id:
+                    _store_telegram_message(
+                        user["token"],
+                        sub["chat_id"],
+                        msg_id,
+                        url,
+                        slot_date,
+                        slot_time,
+                        clinic,
+                    )
+            if user.get("push_subscription"):
+                still_active = send_push(
+                    user["push_subscription"],
+                    "SwiftQueue slot available!",
+                    body,
+                    booking_url,
+                )
+                if not still_active:
+                    with get_db() as conn:
+                        conn.execute(
+                            "UPDATE users SET push_subscription=NULL WHERE token=?",
+                            (user["token"],),
+                        )
+
+    with get_db() as conn:
+        for slot_date, slot_time, clinic in new_slots:
+            conn.execute(
+                """INSERT OR IGNORE INTO active_slots
+                   (url, slot_date, slot_time, clinic, booking_url, first_seen_at, seen_at)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (
+                    url,
+                    slot_date,
+                    slot_time,
+                    clinic,
+                    booking_urls.get((slot_date, slot_time, clinic), ""),
+                    now,
+                    now,
+                ),
+            )
+        for slot_date, slot_time, clinic in current & prev:
+            conn.execute(
+                """UPDATE active_slots SET seen_at=?, booking_url=?
+                   WHERE url=? AND slot_date=? AND slot_time=? AND clinic=?""",
+                (
+                    now,
+                    booking_urls.get((slot_date, slot_time, clinic), ""),
+                    url,
+                    slot_date,
+                    slot_time,
+                    clinic,
+                ),
+            )
+        for slot_date, slot_time, clinic in gone_slots:
+            conn.execute(
+                """DELETE FROM active_slots
+                   WHERE url=? AND slot_date=? AND slot_time=? AND clinic=?""",
+                (url, slot_date, slot_time, clinic),
+            )
+            msgs = conn.execute(
+                """SELECT chat_id, message_id FROM telegram_messages
+                   WHERE area_url=? AND slot_date=? AND slot_time=? AND clinic=?""",
+                (url, slot_date, slot_time, clinic),
+            ).fetchall()
             dt_display = (
                 datetime.strptime(slot_date, "%Y-%m-%d")
                 .replace(tzinfo=UTC)
                 .strftime("%d %b %Y")
             )
-            body = f"{dt_display} at {slot_time} — {clinic}"
-            log.info("New slot: %s @ %s — notifying %d user(s)", body, url, len(users))
-            for user in users:
-                with get_db() as conn:
-                    subscribers = conn.execute(
-                        "SELECT chat_id FROM telegram_subscribers WHERE token=?",
-                        (user["token"],),
-                    ).fetchall()
-                booking_url = booking_urls.get((slot_date, slot_time, clinic), url)
-                for sub in subscribers:
-                    msg_id = send_telegram(
-                        sub["chat_id"], _telegram_message_text(body, booking_url)
-                    )
-                    if msg_id:
-                        _store_telegram_message(
-                            user["token"],
-                            sub["chat_id"],
-                            msg_id,
-                            url,
-                            slot_date,
-                            slot_time,
-                            clinic,
-                        )
-                if user.get("push_subscription"):
-                    still_active = send_push(
-                        user["push_subscription"],
-                        "SwiftQueue slot available!",
-                        body,
-                        booking_url,
-                    )
-                    if not still_active:
-                        with get_db() as conn:
-                            conn.execute(
-                                "UPDATE users SET push_subscription=NULL WHERE token=?",
-                                (user["token"],),
-                            )
-
-        with get_db() as conn:
-            for slot_date, slot_time, clinic in new_slots:
-                conn.execute(
-                    """INSERT OR IGNORE INTO active_slots
-                       (url, slot_date, slot_time, clinic, booking_url, first_seen_at, seen_at)
-                       VALUES (?,?,?,?,?,?,?)""",
-                    (
-                        url,
-                        slot_date,
-                        slot_time,
-                        clinic,
-                        booking_urls.get((slot_date, slot_time, clinic), ""),
-                        now,
-                        now,
-                    ),
+            gone_body = f"{dt_display} at {slot_time} — {clinic}"
+            for msg in msgs:
+                edit_telegram_message(
+                    msg["chat_id"],
+                    msg["message_id"],
+                    _telegram_gone_text(gone_body),
                 )
-            for slot_date, slot_time, clinic in current & prev:
-                conn.execute(
-                    """UPDATE active_slots SET seen_at=?, booking_url=?
-                       WHERE url=? AND slot_date=? AND slot_time=? AND clinic=?""",
-                    (
-                        now,
-                        booking_urls.get((slot_date, slot_time, clinic), ""),
-                        url,
-                        slot_date,
-                        slot_time,
-                        clinic,
-                    ),
-                )
-            for slot_date, slot_time, clinic in gone_slots:
-                conn.execute(
-                    """DELETE FROM active_slots
-                       WHERE url=? AND slot_date=? AND slot_time=? AND clinic=?""",
-                    (url, slot_date, slot_time, clinic),
-                )
-                msgs = conn.execute(
-                    """SELECT chat_id, message_id FROM telegram_messages
-                       WHERE area_url=? AND slot_date=? AND slot_time=? AND clinic=?""",
-                    (url, slot_date, slot_time, clinic),
-                ).fetchall()
-                dt_display = (
-                    datetime.strptime(slot_date, "%Y-%m-%d")
-                    .replace(tzinfo=UTC)
-                    .strftime("%d %b %Y")
-                )
-                gone_body = f"{dt_display} at {slot_time} — {clinic}"
-                for msg in msgs:
-                    edit_telegram_message(
-                        msg["chat_id"],
-                        msg["message_id"],
-                        _telegram_gone_text(gone_body),
-                    )
-                conn.execute(
-                    """DELETE FROM telegram_messages
-                       WHERE area_url=? AND slot_date=? AND slot_time=? AND clinic=?""",
-                    (url, slot_date, slot_time, clinic),
-                )
-
-        with get_db() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO area_meta (url, last_scraped_at) VALUES (?,?)",
-                (url, now),
+                """DELETE FROM telegram_messages
+                   WHERE area_url=? AND slot_date=? AND slot_time=? AND clinic=?""",
+                (url, slot_date, slot_time, clinic),
             )
-        previous[url] = current
-        _scrape_failures[url] = 0
 
+    previous[url] = current
+
+
+def _record_poll_success(url: str, duration_ms: int) -> None:
+    now = datetime.now(UTC).isoformat()
+    with get_db() as conn:
+        conn.execute(
+            """INSERT INTO area_meta
+                   (url, last_scraped_at, last_attempt_at, last_error,
+                    consecutive_failures, last_duration_ms)
+               VALUES (?,?,?,NULL,0,?)
+               ON CONFLICT(url) DO UPDATE SET
+                   last_scraped_at=excluded.last_scraped_at,
+                   last_attempt_at=excluded.last_attempt_at,
+                   last_error=NULL,
+                   consecutive_failures=0,
+                   last_duration_ms=excluded.last_duration_ms""",
+            (url, now, now, duration_ms),
+        )
+
+
+def _record_poll_failure(url: str, duration_ms: int, error: str) -> int:
+    """Persist a failed poll and return the URL's consecutive failure count."""
+    now = datetime.now(UTC).isoformat()
+    with get_db() as conn:
+        row = conn.execute(
+            """INSERT INTO area_meta
+                   (url, last_attempt_at, last_error, consecutive_failures, last_duration_ms)
+               VALUES (?,?,?,1,?)
+               ON CONFLICT(url) DO UPDATE SET
+                   last_attempt_at=excluded.last_attempt_at,
+                   last_error=excluded.last_error,
+                   consecutive_failures=consecutive_failures + 1,
+                   last_duration_ms=excluded.last_duration_ms
+               RETURNING consecutive_failures""",
+            (url, now, error[:500], duration_ms),
+        ).fetchone()
+    return row["consecutive_failures"]
+
+
+def _is_throttled(error: Exception) -> bool:
+    response = getattr(error, "response", None)
+    return response is not None and response.status_code in (403, 429)
+
+
+def _poll_and_record(url: str, previous: dict[str, set[tuple[str, str, str]]]) -> bool:
+    """Poll `url`, record its health in area_meta, and alert the admin on repeated failure.
+
+    Returns:
+        True if SwiftQueue throttled us (HTTP 403/429), so the caller can back off.
+    """
+    started = time.monotonic()
+    try:
+        _poll_url(url, previous)
     except Exception as e:  # noqa: BLE001 — background poll loop, must never crash silently
+        duration_ms = int((time.monotonic() - started) * 1000)
         log.warning("Poll error for %s: %s", url, e)
-        _scrape_failures[url] = _scrape_failures.get(url, 0) + 1
-        if _scrape_failures[url] == _SCRAPE_FAIL_THRESHOLD and _ADMIN_CHAT_ID:
+        failures = _record_poll_failure(url, duration_ms, f"{type(e).__name__}: {e}")
+        if failures == _SCRAPE_FAIL_THRESHOLD and _ADMIN_CHAT_ID:
             send_telegram(
                 _ADMIN_CHAT_ID,
-                f"⚠️ <b>Scrape failing</b>\n\n{url}\n\nhas failed {_SCRAPE_FAIL_THRESHOLD} times in a row.\n\n{e}",
+                f"⚠️ <b>Scrape failing</b>\n\n{url}\n\n"
+                f"has failed {_SCRAPE_FAIL_THRESHOLD} times in a row.\n\n{e}",
             )
+        return _is_throttled(e)
+    _record_poll_success(url, int((time.monotonic() - started) * 1000))
+    return False
 
 
 # ── Telegram helpers ─────────────────────────────────────────────────────────
@@ -485,6 +532,35 @@ def _run_telegram_listener() -> None:
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 
+def _sync_schedule(next_due: dict[str, float], watched: set[str], now: float) -> None:
+    """Add newly watched URLs at their next phase; drop URLs nobody watches any more."""
+    for url in next_due.keys() - watched:
+        del next_due[url]
+    for url in watched - next_due.keys():
+        next_due[url] = next_poll_at(url, now)
+
+
+def _poll_due(
+    next_due: dict[str, float],
+    previous: dict[str, set[tuple[str, str, str]]],
+    now: float,
+) -> None:
+    """Poll every URL whose time has come, then book its next slot on the same phase.
+
+    A throttled URL (403/429) skips THROTTLE_BACKOFF_CYCLES extra cycles so we stop
+    hammering SwiftQueue while it is rate-limiting us.
+    """
+    due = sorted((at, url) for url, at in next_due.items() if at <= now)
+    for _at, url in due:
+        throttled = _poll_and_record(url, previous)
+        next_due[url] = next_poll_at(url, time.time())
+        if throttled:
+            next_due[url] += THROTTLE_BACKOFF_CYCLES * CHECK_EVERY
+            log.warning(
+                "Throttled on %s — backing off %d cycles", url, THROTTLE_BACKOFF_CYCLES
+            )
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
@@ -511,16 +587,16 @@ def main() -> None:
             name="telegram-listener",
         ).start()
 
+    next_due: dict[str, float] = {}
+    last_expiry = 0.0
     while True:
-        _expire_stale_subscriptions()
-        urls = _get_watched_urls()
-        for i, url in enumerate(urls):
-            if i > 0:
-                time.sleep(1)
-            _poll_url(url, previous)
-        if not urls:
-            log.debug("No active users — idling.")
-        time.sleep(_CHECK_EVERY)
+        now = time.time()
+        if now - last_expiry >= CHECK_EVERY:
+            _expire_stale_subscriptions()
+            last_expiry = now
+        _sync_schedule(next_due, set(_get_watched_urls()), now)
+        _poll_due(next_due, previous, now)
+        time.sleep(1)
 
 
 if __name__ == "__main__":
