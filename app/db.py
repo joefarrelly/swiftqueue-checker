@@ -1,9 +1,26 @@
+import json
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
 DB_PATH = Path(__file__).parent.parent / "data" / "swiftqueue.db"
+
+# These area URLs were group-picker pages with no clinics on them, so subscribers never
+# got any slots. Each moves to its adult / GP-referral group. Idempotent; safe to rerun.
+_SQ = "https://www.swiftqueue.co.uk"
+_MOVED_AREA_URLS: dict[str, str] = {
+    f"{_SQ}/lewisham.php": f"{_SQ}/lewisham.php?group=LEWISH",
+    f"{_SQ}/medway.php": f"{_SQ}/medway.php?group=Medway_Adult",
+    f"{_SQ}/NUH_Phlebotomy.php": f"{_SQ}/NUH_Phlebotomy.php?group=NUHABT",
+    f"{_SQ}/royal_berkshire.php": f"{_SQ}/royal_berkshire.php?group=RBNHSFT",
+    f"{_SQ}/UCLH_CC.php": f"{_SQ}/UCLH_CC.php?group=UCLHGP",
+}
+
+
+def parse_clinics(value: str | None) -> set[str] | None:
+    """Return the set of allowed clinic names, or None if unrestricted (all clinics)."""
+    return set(json.loads(value)) if value else None
 
 
 @contextmanager
@@ -76,8 +93,17 @@ def init_db() -> None:
         for migration in [
             "ALTER TABLE active_slots ADD COLUMN booking_url TEXT DEFAULT ''",
             "ALTER TABLE users ADD COLUMN push_subscription TEXT",
+            "ALTER TABLE users ADD COLUMN clinics TEXT",
+            "ALTER TABLE area_meta ADD COLUMN last_attempt_at TEXT",
+            "ALTER TABLE area_meta ADD COLUMN last_error TEXT",
+            "ALTER TABLE area_meta ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE area_meta ADD COLUMN last_duration_ms INTEGER",
         ]:
             try:
                 conn.execute(migration)
             except sqlite3.OperationalError:
                 pass  # column already exists
+        for old_url, new_url in _MOVED_AREA_URLS.items():
+            conn.execute(
+                "UPDATE users SET area_url=? WHERE area_url=?", (new_url, old_url)
+            )

@@ -31,6 +31,7 @@ function initCombobox() {
         input.dataset.selected = "1";
         listbox.hidden = true;
         activeIndex = -1;
+        select.dispatchEvent(new Event("change"));
     }
 
     function close() {
@@ -44,6 +45,7 @@ function initCombobox() {
         if (!input.value) {
             select.value = "";
             delete input.dataset.selected;
+            select.dispatchEvent(new Event("change"));
         } else {
             delete input.dataset.selected;
         }
@@ -98,11 +100,69 @@ function initCombobox() {
             select.value = "";
             delete input.dataset.selected;
             close();
+            select.dispatchEvent(new Event("change"));
         }
     };
 }
 
 const combobox = initCombobox();
+
+// ── Clinic picker ─────────────────────────────────────────────────────────────
+
+function escapeHtml(str) {
+    const map = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+    return str.replace(/[&<>"']/g, (c) => map[c]);
+}
+
+let clinicFetchToken = 0;
+
+function resetClinicPicker() {
+    clinicFetchToken++;
+    document.getElementById("clinic-field").hidden = true;
+    document.getElementById("clinics-all").checked = true;
+    const list = document.getElementById("clinic-list");
+    list.hidden = true;
+    list.innerHTML = "";
+}
+
+async function handleAreaChange() {
+    const areaUrl = document.getElementById("area_url").value;
+    if (!areaUrl) {
+        resetClinicPicker();
+        return;
+    }
+
+    const field = document.getElementById("clinic-field");
+    const list = document.getElementById("clinic-list");
+    document.getElementById("clinics-all").checked = true;
+    list.hidden = true;
+    list.innerHTML = '<p class="hint-text">Loading clinics…</p>';
+    field.hidden = false;
+
+    const fetchId = ++clinicFetchToken;
+    try {
+        const res = await fetch(`/clinics?area_url=${encodeURIComponent(areaUrl)}`);
+        const data = await res.json();
+        if (fetchId !== clinicFetchToken) return;
+        if (!res.ok || !data.clinics || data.clinics.length === 0) {
+            field.hidden = true;
+            list.innerHTML = "";
+            return;
+        }
+        list.innerHTML = data.clinics.map((name) =>
+            `<label class="clinic-option"><input type="checkbox" class="clinic-checkbox" value="${escapeHtml(name)}" checked> ${escapeHtml(name)}</label>`
+        ).join("");
+    } catch {
+        if (fetchId !== clinicFetchToken) return;
+        field.hidden = true;
+        list.innerHTML = "";
+    }
+}
+
+document.getElementById("area_url").addEventListener("change", handleAreaChange);
+document.getElementById("clinics-all").addEventListener("change", (e) => {
+    document.getElementById("clinic-list").hidden = e.target.checked;
+});
 
 // ── Tabs ──────────────────────────────────────────────────────────────────────
 
@@ -326,7 +386,7 @@ function clearError() {
     el.textContent = "";
 }
 
-function showRegisteredState(token, areaName, targetDate) {
+function showRegisteredState(token, areaName, targetDate, clinics) {
     state.registered = true;
     state.token = token;
     localStorage.setItem("swiftqueue_token", token);
@@ -336,8 +396,9 @@ function showRegisteredState(token, areaName, targetDate) {
 
     const [y, m, d] = targetDate.split("-");
     const friendly = new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+    const clinicSuffix = clinics && clinics.length ? ` (${clinics.length} clinic${clinics.length === 1 ? "" : "s"} selected)` : "";
     document.getElementById("registered-detail").textContent =
-        `You're watching ${areaName} for slots on or before ${friendly}.`;
+        `You're watching ${areaName} for slots on or before ${friendly}${clinicSuffix}.`;
 
     const btn = document.getElementById("submit-btn");
     btn.textContent = "Unsubscribe";
@@ -370,6 +431,7 @@ function showUnregisteredState() {
     document.getElementById("form-fields").hidden = false;
     document.getElementById("registered-state").hidden = true;
     combobox.reset();
+    resetClinicPicker();
 
     const btn = document.getElementById("submit-btn");
     btn.textContent = "Get Notified";
@@ -392,6 +454,16 @@ async function handleRegister(form) {
         return;
     }
 
+    let clinics = null;
+    const clinicField = document.getElementById("clinic-field");
+    if (!clinicField.hidden && !document.getElementById("clinics-all").checked) {
+        clinics = Array.from(document.querySelectorAll(".clinic-checkbox:checked")).map((el) => el.value);
+        if (clinics.length === 0) {
+            showError('Select at least one clinic, or choose "All clinics".');
+            return;
+        }
+    }
+
     const btn = document.getElementById("submit-btn");
     btn.disabled = true;
     btn.textContent = "Setting up…";
@@ -403,6 +475,7 @@ async function handleRegister(form) {
             body: JSON.stringify({
                 area_url: form.area_url.value,
                 target_date: form.target_date.value,
+                clinics,
             }),
         });
 
@@ -411,7 +484,7 @@ async function handleRegister(form) {
 
         const areaSelect = form.area_url;
         const areaName = areaSelect.options[areaSelect.selectedIndex].text;
-        showRegisteredState(data.token, areaName, form.target_date.value);
+        showRegisteredState(data.token, areaName, form.target_date.value, clinics);
     } catch (err) {
         console.error("Registration error:", err);
         btn.disabled = false;
@@ -458,7 +531,7 @@ if (existingToken) {
         .then((r) => r.ok ? r.json() : null)
         .then((data) => {
             if (data) {
-                showRegisteredState(existingToken, data.area_name, data.target_date);
+                showRegisteredState(existingToken, data.area_name, data.target_date, data.clinics);
                 setTelegramState(data.telegram_linked);
                 initPushSection(data.push_subscribed ?? false);
             } else {

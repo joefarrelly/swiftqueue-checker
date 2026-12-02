@@ -79,6 +79,13 @@
                 </select>
             </div>
 
+            <div class="field" id="clinic-field" hidden>
+                <label>Clinics</label>
+                <p class="hint-text">Leave "All clinics" selected to get every clinic in this area, or pick specific ones.</p>
+                <label class="clinic-option"><input type="checkbox" id="clinics-all" checked> All clinics</label>
+                <div id="clinic-list" hidden></div>
+            </div>
+
             <div class="field">
                 <label for="target_date">Notify me if a slot is available on or before</label>
                 <p class="hint-text">We'll alert you as soon as a slot opens before this date</p>

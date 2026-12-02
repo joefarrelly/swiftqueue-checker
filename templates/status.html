@@ -6,66 +6,131 @@
     <title>Status — SwiftQueue Checker</title>
     <link rel="stylesheet" href="/static/style.css">
     <style>
-        main { max-width: 720px; }
+        main { max-width: 960px; }
         table { width: 100%; border-collapse: collapse; font-size: 0.875rem; margin-top: 0.75rem; }
         th { text-align: left; font-weight: 600; color: #333; padding: 0.5rem 0.75rem;
-             background: #f0f4f8; border-bottom: 2px solid #e5e7eb; }
-        td { padding: 0.5rem 0.75rem; border-bottom: 1px solid #f0f0f0; color: #444; }
+             background: #f0f4f8; border-bottom: 2px solid #e5e7eb; white-space: nowrap; }
+        td { padding: 0.5rem 0.75rem; border-bottom: 1px solid #f0f0f0; color: #444; vertical-align: top; }
         tr:last-child td { border-bottom: none; }
+        .table-wrap { overflow-x: auto; }
         .section { margin-top: 1.75rem; }
         .section h2 { font-size: 1rem; font-weight: 700; margin-bottom: 0.25rem; }
-        .empty { color: #aaa; font-size: 0.875rem; padding: 0.75rem 0; }
+        .empty { color: #888; font-size: 0.875rem; padding: 0.75rem 0; }
+        .muted { color: #888; font-size: 0.8rem; }
+        .url { font-family: monospace; font-size: 0.75rem; color: #888; word-break: break-all; }
+        .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
         .badge { display: inline-block; padding: 0.125rem 0.5rem; border-radius: 99px;
-                 font-size: 0.75rem; font-weight: 600; background: #dbeafe; color: #1d4ed8; }
-        .url { font-family: monospace; font-size: 0.8rem; color: #666; word-break: break-all; }
+                 font-size: 0.75rem; font-weight: 600; white-space: nowrap; }
+        .ok { background: #dcfce7; color: #166534; }
+        .stale { background: #fef3c7; color: #92400e; }
+        .fail { background: #fee2e2; color: #991b1b; }
+        .pending { background: #e5e7eb; color: #374151; }
+        .error { color: #991b1b; font-size: 0.75rem; margin-top: 0.25rem; word-break: break-word; }
+        .summary { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
+        .stat { background: #f0f4f8; border-radius: 8px; padding: 0.5rem 0.875rem; min-width: 7rem; }
+        .stat strong { display: block; font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+        .stat span { font-size: 0.75rem; color: #555; }
+        .timeline { position: relative; height: 2.25rem; margin-top: 0.75rem;
+                    border-bottom: 1px solid #cbd5e1; }
+        .tick { position: absolute; bottom: 0; width: 6px; height: 1rem; margin-left: -3px;
+                border-radius: 3px 3px 0 0; }
+        .tick.ok { background: #16a34a; } .tick.stale { background: #d97706; }
+        .tick.fail { background: #dc2626; } .tick.pending { background: #9ca3af; }
+        .axis { display: flex; justify-content: space-between; font-size: 0.7rem; color: #888; }
     </style>
-    <meta http-equiv="refresh" content="60">
+    <meta http-equiv="refresh" content="30">
 </head>
 <body>
 <main>
     <h1>Checker Status</h1>
-    <p>Auto-refreshes every 60 seconds. <a href="/">← Home</a></p>
+    <p>Auto-refreshes every 30 seconds. <a href="/">← Home</a></p>
+
+    {% macro health(s) -%}
+        {%- if s.failures -%}fail
+        {%- elif s.last_ok_ago is none -%}pending
+        {%- elif s.last_ok_ago > check_every * 2.5 -%}stale
+        {%- else -%}ok{%- endif -%}
+    {%- endmacro %}
+
+    <div class="summary">
+        <div class="stat"><strong>{{ sources|length }}</strong><span>sources polled</span></div>
+        <div class="stat"><strong>{{ sources|sum(attribute='subscribers') }}</strong><span>subscribers</span></div>
+        <div class="stat"><strong>{{ slots|length }}</strong><span>slots tracked</span></div>
+        <div class="stat"><strong>{{ failing }}</strong><span>failing</span></div>
+    </div>
+
+    {% if sources %}
+    <div class="section">
+        <h2>Poll schedule</h2>
+        <p class="muted">Each source is polled every {{ check_every }}s at its own second of the minute.</p>
+        <div class="timeline" role="img" aria-label="Poll times of each source within the minute">
+            {% for s in sources %}
+            <div class="tick {{ health(s) }}" style="left: {{ (s.phase / check_every * 100)|round(2) }}%"
+                 title=":{{ '%02d'|format(s.phase) }} — {{ s.name }}"></div>
+            {% endfor %}
+        </div>
+        <div class="axis"><span>:00</span><span>:15</span><span>:30</span><span>:45</span><span>:60</span></div>
+    </div>
+    {% endif %}
 
     <div class="section">
-        <h2>Watched URLs</h2>
-        {% if watched %}
+        <h2>Sources</h2>
+        {% if sources %}
+        <div class="table-wrap">
         <table>
             <thead>
-                <tr><th>URL</th><th>Subscribers</th></tr>
+                <tr><th>Source</th><th>Health</th><th class="num">Polls at</th><th class="num">Last OK</th>
+                    <th class="num">Took</th><th class="num">Subs</th><th class="num">Slots</th></tr>
             </thead>
             <tbody>
-                {% for row in watched %}
+                {% for s in sources %}
+                {% set h = health(s) %}
                 <tr>
-                    <td class="url">{{ row.area_url }}</td>
-                    <td><span class="badge">{{ row.user_count }}</span></td>
+                    <td>{{ s.name }}<div class="url">{{ s.url }}</div>
+                        {% if s.last_error %}<div class="error">{{ s.last_error }}</div>{% endif %}</td>
+                    <td><span class="badge {{ h }}">
+                        {%- if h == 'fail' -%}{{ s.failures }} failed
+                        {%- elif h == 'pending' -%}not yet polled
+                        {%- elif h == 'stale' -%}stale
+                        {%- else -%}ok{%- endif -%}
+                    </span></td>
+                    <td class="num">:{{ '%02d'|format(s.phase) }}</td>
+                    <td class="num">{% if s.last_ok_ago is none %}—{% elif s.last_ok_ago < 120 %}{{ s.last_ok_ago }}s ago{% else %}{{ s.last_ok_ago // 60 }}m ago{% endif %}</td>
+                    <td class="num">{% if s.last_duration_ms is not none %}{{ '%.1f'|format(s.last_duration_ms / 1000) }}s{% else %}—{% endif %}</td>
+                    <td class="num">{{ s.subscribers }}</td>
+                    <td class="num">{{ s.slots }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
+        </div>
         {% else %}
         <p class="empty">No active subscribers yet.</p>
         {% endif %}
     </div>
 
     <div class="section">
-        <h2>Active Slots</h2>
+        <h2>Active slots</h2>
         {% if slots %}
+        <div class="table-wrap">
         <table>
             <thead>
-                <tr><th>Date</th><th>Time</th><th>Clinic</th><th>First seen</th><th>Last seen</th></tr>
+                <tr><th>Date</th><th>Time</th><th>Clinic</th><th>Source</th><th>First seen</th><th>Last seen</th></tr>
             </thead>
             <tbody>
                 {% for s in slots %}
                 <tr>
-                    <td>{{ s.slot_date }}</td>
-                    <td>{{ s.slot_time }}</td>
+                    <td class="num">{{ s.slot_date }}</td>
+                    <td class="num">{{ s.slot_time }}</td>
                     <td>{{ s.clinic }}</td>
-                    <td>{{ s.first_seen_at[:16] }}</td>
-                    <td>{{ s.seen_at[:16] }}</td>
+                    <td class="muted">{{ s.name }}</td>
+                    <td class="num">{{ s.first_seen_at[:16] }}</td>
+                    <td class="num">{{ s.seen_at[:16] }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
+        </div>
         {% else %}
         <p class="empty">No slots currently tracked.</p>
         {% endif %}

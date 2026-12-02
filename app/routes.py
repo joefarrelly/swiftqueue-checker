@@ -3,14 +3,16 @@ import logging
 import os
 import secrets
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
+import requests
 from flask import Blueprint, jsonify, render_template, request
 
 from app.areas import AREAS
-from app.db import get_db
+from app.db import get_db, parse_clinics
 from app.notifications import send_telegram
-from app.scraper import fetch_slots
+from app.polling import CHECK_EVERY, poll_phase
+from app.scraper import fetch_clinics, fetch_slots
 
 log = logging.getLogger(__name__)
 
@@ -52,26 +54,45 @@ def index():
     )
 
 
+@bp.route("/clinics")
+def clinics():
+    area_url = request.args.get("area_url", "").strip()
+    if area_url not in AREAS.values():
+        return jsonify({"error": "Invalid area"}), 400
+    try:
+        names = fetch_clinics(area_url)
+    except (requests.RequestException, ValueError) as e:
+        log.warning("Clinic list scrape failed for %s: %s", area_url, e)
+        return jsonify({"clinics": [], "error": "scrape_failed"})
+    return jsonify({"clinics": names})
+
+
 @bp.route("/register", methods=["POST"])
 def register():
     data = request.get_json(silent=True) or {}
     area_url = data.get("area_url", "").strip()
     target_date = data.get("target_date", "").strip()
+    clinics_in = data.get("clinics")
 
     if area_url not in AREAS.values():
         return jsonify({"error": "Invalid area"}), 400
     try:
-        target_dt = datetime.strptime(target_date, "%Y-%m-%d").replace(
-            tzinfo=timezone.utc
-        )
+        target_dt = datetime.strptime(target_date, "%Y-%m-%d").replace(tzinfo=UTC)
     except ValueError:
         return jsonify({"error": "Invalid date — use YYYY-MM-DD"}), 400
+    if clinics_in is not None and (
+        not isinstance(clinics_in, list)
+        or not clinics_in
+        or not all(isinstance(c, str) for c in clinics_in)
+    ):
+        return jsonify({"error": "Invalid clinics"}), 400
+    clinics_json = json.dumps(clinics_in) if clinics_in else None
 
     token = secrets.token_urlsafe(32)
     with get_db() as conn:
         conn.execute(
-            "INSERT INTO users (token, area_url, target_date) VALUES (?,?,?)",
-            (token, area_url, target_date),
+            "INSERT INTO users (token, area_url, target_date, clinics) VALUES (?,?,?,?)",
+            (token, area_url, target_date, clinics_json),
         )
 
     with get_db() as conn:
@@ -93,7 +114,7 @@ def register():
 def registration(token: str):
     with get_db() as conn:
         user = conn.execute(
-            "SELECT area_url, target_date FROM users WHERE token=? AND active=1",
+            "SELECT area_url, target_date, clinics FROM users WHERE token=? AND active=1",
             (token,),
         ).fetchone()
     if not user:
@@ -111,37 +132,68 @@ def registration(token: str):
             "SELECT push_subscription FROM users WHERE token=? AND active=1", (token,)
         ).fetchone()
         push_subscribed = bool(push_row and push_row["push_subscription"])
+    clinics_set = parse_clinics(user["clinics"])
     return jsonify(
         {
             "area_name": area_name,
             "target_date": user["target_date"],
             "telegram_linked": telegram_linked,
             "push_subscribed": push_subscribed,
+            "clinics": sorted(clinics_set) if clinics_set else None,
         }
     )
 
 
 @bp.route("/status")
 def status():
+    """Admin view: one row per watched source with poll health, plus all tracked slots."""
     with get_db() as conn:
-        watched = conn.execute(
-            """SELECT area_url, COUNT(*) as user_count
-               FROM users WHERE active=1
-               GROUP BY area_url"""
+        rows = conn.execute(
+            """SELECT u.area_url AS url, COUNT(*) AS subscribers,
+                      m.last_scraped_at, m.last_attempt_at, m.last_error,
+                      COALESCE(m.consecutive_failures, 0) AS failures, m.last_duration_ms,
+                      (SELECT COUNT(*) FROM active_slots s WHERE s.url = u.area_url) AS slots
+               FROM users u LEFT JOIN area_meta m ON m.url = u.area_url
+               WHERE u.active = 1
+               GROUP BY u.area_url"""
         ).fetchall()
         slots = conn.execute(
             """SELECT url, slot_date, slot_time, clinic, first_seen_at, seen_at
                FROM active_slots
-               ORDER BY url, slot_date, slot_time"""
+               ORDER BY slot_date, slot_time"""
         ).fetchall()
-    return render_template("status.html", watched=watched, slots=slots)
+    names = {url: name for name, url in AREAS.items()}
+    now = datetime.now(UTC)
+    sources = sorted(
+        (
+            {
+                **dict(r),
+                "name": names.get(r["url"], r["url"]),
+                "phase": poll_phase(r["url"]),
+                "last_ok_ago": _seconds_since(r["last_scraped_at"], now),
+            }
+            for r in rows
+        ),
+        key=lambda s: (-s["failures"], s["phase"]),
+    )
+    return render_template(
+        "status.html",
+        sources=sources,
+        slots=[{**dict(s), "name": names.get(s["url"], s["url"])} for s in slots],
+        check_every=CHECK_EVERY,
+        failing=sum(1 for s in sources if s["failures"]),
+    )
+
+
+def _seconds_since(iso: str | None, now: datetime) -> int | None:
+    return int((now - datetime.fromisoformat(iso)).total_seconds()) if iso else None
 
 
 @bp.route("/slots/<token>")
 def slots(token: str):
     with get_db() as conn:
         user = conn.execute(
-            "SELECT area_url, target_date FROM users WHERE token=? AND active=1",
+            "SELECT area_url, target_date, clinics FROM users WHERE token=? AND active=1",
             (token,),
         ).fetchone()
         if not user:
@@ -162,9 +214,13 @@ def slots(token: str):
                 "SELECT 1 FROM telegram_subscribers WHERE token=?", (token,)
             ).fetchone()
         )
+    clinics_set = parse_clinics(user["clinics"])
+    matching = [
+        dict(r) for r in rows if clinics_set is None or r["clinic"] in clinics_set
+    ]
     return jsonify(
         {
-            "slots": [dict(r) for r in rows],
+            "slots": matching,
             "last_scraped_at": meta["last_scraped_at"] if meta else None,
             "telegram_linked": telegram_linked,
         }
@@ -231,7 +287,7 @@ def unsubscribe(token: str):
 
         target_friendly = (
             _dt.strptime(user["target_date"], "%Y-%m-%d")
-            .replace(tzinfo=timezone.utc)
+            .replace(tzinfo=UTC)
             .strftime("%-d %B %Y")
         )
         for chat_id in subscribers:
@@ -259,7 +315,7 @@ def _notify_existing_slots(
     try:
         if scrape_now:
             slots = fetch_slots(area_url)
-            now = datetime.now(timezone.utc).isoformat()
+            now = datetime.now(UTC).isoformat()
             rows = []
             with get_db() as conn:
                 for dt, slot_time, clinic, booking_url in slots:
@@ -278,7 +334,8 @@ def _notify_existing_slots(
                         }
                     )
                 conn.execute(
-                    "INSERT OR REPLACE INTO area_meta (url, last_scraped_at) VALUES (?,?)",
+                    """INSERT INTO area_meta (url, last_scraped_at) VALUES (?,?)
+                       ON CONFLICT(url) DO UPDATE SET last_scraped_at=excluded.last_scraped_at""",
                     (area_url, now),
                 )
             log.info("Immediate scrape for %s found %d slot(s)", area_url, len(rows))

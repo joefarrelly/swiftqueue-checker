@@ -1,5 +1,5 @@
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import urljoin
 
 import requests
@@ -15,12 +15,43 @@ _HEADERS = {
     )
 }
 
+_CLINIC_ROW = ".search-result"
 
-def fetch_slots(url: str) -> list[tuple[datetime, str, str, str]]:
-    """Return all available slots as (date, time, clinic, booking_url) tuples."""
+
+def _fetch_network_page(url: str) -> BeautifulSoup:
+    """Fetch a SwiftQueue network page, failing loudly if it lists no clinics.
+
+    Every network page renders one `.search-result` row per clinic, even when that
+    clinic is fully booked. Zero rows means the URL is a group-picker page (needs a
+    `?group=` param) or SwiftQueue changed its markup, so we raise instead of silently
+    reporting "no slots" forever. The checker counts this as a scrape failure, which
+    triggers the admin alert.
+
+    Raises:
+        requests.RequestException: on network or HTTP errors.
+        ValueError: if the page contains no clinic rows.
+    """
     resp = requests.get(url, headers=_HEADERS, timeout=15)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
+    if not soup.select(_CLINIC_ROW):
+        raise ValueError(
+            f"No clinic rows found on {url} - it may be a group-picker page "
+            "(use a ?group= URL) or SwiftQueue changed its page structure"
+        )
+    return soup
+
+
+def fetch_clinics(url: str) -> list[str]:
+    """Return every clinic listed on the page, including ones with no free slots."""
+    soup = _fetch_network_page(url)
+    names = (h3.get_text(strip=True) for h3 in soup.select(f"{_CLINIC_ROW} h3"))
+    return sorted({name for name in names if "Next available" not in name})
+
+
+def fetch_slots(url: str) -> list[tuple[datetime, str, str, str]]:
+    """Return all available slots as (date, time, clinic, booking_url) tuples."""
+    soup = _fetch_network_page(url)
 
     results: list[tuple[datetime, str, str, str]] = []
     current_clinic = "Unknown clinic"
@@ -43,9 +74,7 @@ def fetch_slots(url: str) -> list[tuple[datetime, str, str, str]]:
                     last_booking_url = urljoin(url, a["href"])
             else:
                 try:
-                    dt = datetime.strptime(text, "%d-%m-%Y").replace(
-                        tzinfo=timezone.utc
-                    )
+                    dt = datetime.strptime(text, "%d-%m-%Y").replace(tzinfo=UTC)
                     results.append((dt, last_time, current_clinic, last_booking_url))
                     last_time = ""
                     last_booking_url = ""

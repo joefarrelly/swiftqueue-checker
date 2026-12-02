@@ -14,7 +14,7 @@ SwiftQueue Checker is a web app that watches SwiftQueue for appointment slots be
 
 ## How it works
 
-- Register via the web UI: search for your area and set a target date
+- Register via the web UI: search for your area, optionally pick specific clinics within it, and set a target date
 - Available slots matching your criteria appear on the page and update automatically, with a live "last checked" indicator
 - Optionally link a Telegram account to receive alerts directly in Telegram
 - Multiple Telegram accounts can link to the same registration — share the link with anyone who should also get notified
@@ -81,44 +81,62 @@ The web UI is available at `http://localhost:5000`.
 
 ## Available locations
 
-32 areas currently supported. The area dropdown on the page is searchable — start typing to filter.
+50 areas currently supported. The area dropdown on the page is searchable — start typing to filter.
 
 | Area |
 |------|
 | Barking, Havering and Redbridge University Hospitals |
+| Barts Health GP Referral (Whipps Cross, Wanstead, Loughton) |
+| Barts Health Hospital Network (Royal London, St Bartholomew's, Mile End) |
+| Barts Health Hospital Outpatients (Whipps Cross) |
+| Bromley GP Alliance Clinic Network |
 | Buckinghamshire Healthcare NHS Trust |
-| Coventry and Warwickshire Blood Tests |
+| Coventry and Warwickshire Blood Tests (Adults) |
+| Coventry and Warwickshire Blood Tests (Children 12-15) |
+| Coventry and Warwickshire Blood Tests (Children under 12) |
 | East London NHS Phlebotomy Clinics |
 | East Sussex Phlebotomy |
-| Frimley Health NHS Foundation Trust Bloods |
-| Hertfordshire Community NHS Trust |
+| Frimley Health NHS Foundation Trust (Children) |
+| Hertfordshire Community NHS Trust (Adults) |
+| Hertfordshire Community NHS Trust (Children) |
 | Homerton Healthcare NHS Foundation Trust |
-| Lewisham and Greenwich NHS Trust |
-| Medway Phlebotomy Network |
+| Lewisham and Greenwich NHS Trust (Adults) |
+| Lewisham and Greenwich NHS Trust (Children 10 and under) |
+| Medway Phlebotomy Network (Adults) |
+| Medway Phlebotomy Network (Children) |
 | Mid Essex Phlebotomy Network |
 | NELFT Barking, Dagenham, Havering and Redbridge |
 | NELFT Waltham Forest Phlebotomy |
-| Newham University Hospital Phlebotomy |
+| Newham University Hospital Phlebotomy (16 and over) |
+| Newham University Hospital Phlebotomy (Under 16) |
 | North Middlesex University Hospital Blood Tests |
 | North Warwickshire Blood Test Clinics |
 | Northampton General Hospital Network |
 | Pathology First Blood Test Clinic Network |
 | Plymouth Adult Blood Test |
-| Princess Alexandra Hospital, Harlow |
-| Royal Berkshire Blood Tests |
+| Princess Alexandra Hospital, Harlow (Adults) |
+| Princess Alexandra Hospital, Harlow (Children) |
+| Royal Berkshire Blood Tests (Adults) |
+| Royal Berkshire Blood Tests (Children) |
 | Royal Free London NHS Foundation Trust |
-| Royal Surrey Hospital NHS Foundation Trust |
+| Royal Surrey Cancer Centre Blood Tests |
+| Royal Surrey Hospital NHS Foundation Trust (Adults) |
+| Royal Surrey Hospital NHS Foundation Trust (Children 9 and under) |
 | Surrey and Sussex Healthcare NHS Trust |
 | Synnovis GP Referral (King's, Guy's & St Thomas') |
 | Synnovis Outpatient Phlebotomy (King's, Guy's & St Thomas') |
-| University College London Hospitals |
+| University College London Hospitals (GP Referral) |
+| University College London Hospitals (Macmillan Cancer Centre) |
+| University College London Hospitals (Outpatient Referral) |
 | University Hospitals of Derby and Burton |
-| West Hertfordshire Teaching Hospitals |
+| West Hertfordshire Teaching Hospitals (Adults) |
+| West Hertfordshire Teaching Hospitals (Children) |
 | West Suffolk NHS |
-| Whittington Health NHS Trust |
+| Whittington Health NHS Trust (GP Referral) |
+| Whittington Health NHS Trust (Outpatient Referral) |
 | Wrightington, Wigan and Leigh NHS Phlebotomy Clinics |
 
-Don't see your area? Open an issue or raise a PR — SwiftQueue URLs follow the pattern `https://www.swiftqueue.co.uk/<slug>.php`. Add it to `app/areas.py`.
+Don't see your area? Open an issue or raise a PR — SwiftQueue URLs follow the pattern `https://www.swiftqueue.co.uk/<slug>.php`, sometimes with a `?group=` param (open the slug page to see its groups). Add it to `app/areas.py`.
 
 ## Running without Docker
 
