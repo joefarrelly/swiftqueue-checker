@@ -11,7 +11,7 @@ from flask import Blueprint, jsonify, render_template, request
 from app.areas import AREAS
 from app.db import get_db, parse_clinics
 from app.notifications import send_telegram
-from app.scraper import fetch_slots
+from app.scraper import fetch_clinics, fetch_slots
 
 log = logging.getLogger(__name__)
 
@@ -59,11 +59,10 @@ def clinics():
     if area_url not in AREAS.values():
         return jsonify({"error": "Invalid area"}), 400
     try:
-        slots = fetch_slots(area_url)
-    except requests.RequestException as e:
+        names = fetch_clinics(area_url)
+    except (requests.RequestException, ValueError) as e:
         log.warning("Clinic list scrape failed for %s: %s", area_url, e)
         return jsonify({"clinics": [], "error": "scrape_failed"})
-    names = sorted({clinic for _dt, _t, clinic, _u in slots})
     return jsonify({"clinics": names})
 
 
