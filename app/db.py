@@ -94,6 +94,10 @@ def init_db() -> None:
             "ALTER TABLE active_slots ADD COLUMN booking_url TEXT DEFAULT ''",
             "ALTER TABLE users ADD COLUMN push_subscription TEXT",
             "ALTER TABLE users ADD COLUMN clinics TEXT",
+            "ALTER TABLE area_meta ADD COLUMN last_attempt_at TEXT",
+            "ALTER TABLE area_meta ADD COLUMN last_error TEXT",
+            "ALTER TABLE area_meta ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE area_meta ADD COLUMN last_duration_ms INTEGER",
         ]:
             try:
                 conn.execute(migration)
