@@ -20,6 +20,20 @@ log = logging.getLogger(__name__)
 _TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 _ADMIN_CHAT_ID = os.environ.get("ADMIN_CHAT_ID", "")
 _SCRAPE_FAIL_THRESHOLD = 3
+_LINK_NOT_FOUND_TEXT = (
+    "⚠️ This link has expired or isn't valid any more — the subscription may have "
+    "ended or been cancelled. Please register again on the website and use the new "
+    "Telegram link."
+)
+
+
+def _short(token: str) -> str:
+    """First few characters of a subscription token, for logs.
+
+    Full tokens grant control of a subscription (unsubscribe, Telegram linking), so they
+    must never be written to logs in full.
+    """
+    return f"{token[:6]}…"
 
 
 # ── DB helpers ────────────────────────────────────────────────────────────────
@@ -118,7 +132,7 @@ def _expire_stale_subscriptions() -> None:
             conn.execute("DELETE FROM telegram_messages WHERE token=?", (token,))
             log.info(
                 "Expired subscription %s (target date %s passed)",
-                token,
+                _short(token),
                 user["target_date"],
             )
             msg = (
@@ -175,6 +189,12 @@ def _poll_url(url: str, previous: dict[str, set[tuple[str, str, str]]]) -> None:
                     sub["chat_id"], _telegram_message_text(body, booking_url)
                 )
                 if msg_id:
+                    log.info(
+                        "Telegram alert sent to chat %s (sub %s): %s",
+                        sub["chat_id"],
+                        _short(user["token"]),
+                        body,
+                    )
                     _store_telegram_message(
                         user["token"],
                         sub["chat_id"],
@@ -190,6 +210,14 @@ def _poll_url(url: str, previous: dict[str, set[tuple[str, str, str]]]) -> None:
                     "SwiftQueue slot available!",
                     body,
                     booking_url,
+                )
+                log.info(
+                    "Push alert %s (sub %s): %s",
+                    "sent"
+                    if still_active
+                    else "rejected — subscription expired, removing",
+                    _short(user["token"]),
+                    body,
                 )
                 if not still_active:
                     with get_db() as conn:
@@ -249,6 +277,11 @@ def _poll_url(url: str, previous: dict[str, set[tuple[str, str, str]]]) -> None:
                     msg["chat_id"],
                     msg["message_id"],
                     _telegram_gone_text(gone_body),
+                )
+                log.info(
+                    "Telegram alert marked gone in chat %s: %s",
+                    msg["chat_id"],
+                    gone_body,
                 )
             conn.execute(
                 """DELETE FROM telegram_messages
@@ -348,10 +381,10 @@ def _send_current_slots_to_telegram(token: str, chat_id: str) -> None:
         if clinics is not None:
             slots = [s for s in slots if s["clinic"] in clinics]
         log.info(
-            "Sending %d existing slot(s) to newly linked chat %s (token=%s, target_date=%s): %s",
+            "Sending %d existing slot(s) to newly linked chat %s (sub %s, target_date=%s): %s",
             len(slots),
             chat_id,
-            token,
+            _short(token),
             user["target_date"],
             [(s["slot_date"], s["slot_time"], s["clinic"]) for s in slots],
         )
@@ -425,12 +458,21 @@ def _run_telegram_listener() -> None:
                         "⚠️ No token found. Please use the link from the SwiftQueue Checker website to link your account.",
                     )
                     continue
+                log.info(
+                    "Telegram /start from chat %s (token %s)", chat_id, _short(token)
+                )
                 with get_db() as conn:
                     user = conn.execute(
                         "SELECT area_url, target_date, clinics FROM users WHERE token=? AND active=1",
                         (token,),
                     ).fetchone()
                     if not user:
+                        log.info(
+                            "Telegram /start from chat %s: no active subscription for token %s",
+                            chat_id,
+                            _short(token),
+                        )
+                        send_telegram(chat_id, _LINK_NOT_FOUND_TEXT)
                         continue
                     existing = conn.execute(
                         "SELECT token FROM telegram_subscribers WHERE chat_id=?",
