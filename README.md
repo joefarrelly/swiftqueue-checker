@@ -58,6 +58,7 @@ SECRET_KEY=a-long-random-string
 TELEGRAM_TOKEN=your_bot_token_here        # optional
 TELEGRAM_BOT_USERNAME=YourBotUsername     # optional, shows the Link Telegram button
 ADMIN_CHAT_ID=your_chat_id               # optional, scrape failure alerts
+SERVICE_PAUSED=                          # optional, true = pause polling and sign-ups
 ```
 
 **3. Start**
@@ -78,6 +79,7 @@ The web UI is available at `http://localhost:5000`.
 | `TELEGRAM_TOKEN` | No | Bot token from BotFather — enables Telegram alerts |
 | `TELEGRAM_BOT_USERNAME` | No | e.g. `MySwiftQueueBot` — shows the Link Telegram button in the UI |
 | `ADMIN_CHAT_ID` | No | Your Telegram chat ID — receives an alert if a URL fails to scrape 3 times in a row |
+| `SERVICE_PAUSED` | No | Set to `true` to stop polling SwiftQueue, close sign-ups and show a "paused" banner |
 
 ## Available locations
 
