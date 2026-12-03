@@ -10,7 +10,7 @@ from flask import Blueprint, jsonify, render_template, request
 
 from app.areas import AREAS
 from app.db import get_db, parse_clinics
-from app.notifications import send_telegram
+from app.notifications import redact_token, send_telegram
 from app.polling import CHECK_EVERY, poll_phase, service_paused
 from app.scraper import fetch_clinics, fetch_slots
 
@@ -355,4 +355,4 @@ def _notify_existing_slots(
                 ]
 
     except Exception as e:  # noqa: BLE001 — background thread, must never crash silently
-        log.warning("_notify_existing_slots error: %s", e)
+        log.warning("_notify_existing_slots error: %s", redact_token(e))
