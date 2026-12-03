@@ -11,7 +11,12 @@ import requests
 
 from app.areas import AREAS
 from app.db import get_db, init_db, parse_clinics
-from app.notifications import edit_telegram_message, send_push, send_telegram
+from app.notifications import (
+    edit_telegram_message,
+    redact_token,
+    send_push,
+    send_telegram,
+)
 from app.polling import CHECK_EVERY, next_poll_at, service_paused, throttle_pause
 from app.scraper import fetch_slots
 
@@ -441,7 +446,7 @@ def _send_current_slots_to_telegram(token: str, chat_id: str) -> None:
                     slot["clinic"],
                 )
     except Exception as e:  # noqa: BLE001 — must never crash silently
-        log.warning("_send_current_slots_to_telegram error: %s", e)
+        log.warning("_send_current_slots_to_telegram error: %s", redact_token(e))
 
 
 # ── Telegram account-linking listener ────────────────────────────────────────
@@ -596,7 +601,7 @@ def _run_telegram_listener() -> None:
                     send_telegram(chat_id, f"✅ Telegram linked! {watching_text}")
                 _send_current_slots_to_telegram(token, chat_id)
         except Exception as e:  # noqa: BLE001 — background loop, must never crash silently
-            log.warning("Telegram listener error: %s", e)
+            log.warning("Telegram listener error: %s", redact_token(e))
             time.sleep(5)
 
 

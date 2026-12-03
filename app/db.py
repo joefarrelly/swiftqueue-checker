@@ -40,6 +40,39 @@ def get_db() -> Generator[sqlite3.Connection, None, None]:
         conn.close()
 
 
+def _add_chat_id_to_telegram_messages_key(conn: sqlite3.Connection) -> None:
+    """Rebuild telegram_messages so its UNIQUE key includes chat_id.
+
+    The old key (token, area_url, slot_date, slot_time, clinic) let only the first linked
+    chat's message be stored, so other chats on the same subscription never had their
+    alerts edited to "gone". Idempotent: skips once the key already has chat_id.
+    """
+    table_sql = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='telegram_messages'"
+    ).fetchone()[0]
+    if "UNIQUE (token, area_url," not in table_sql:
+        return
+    conn.executescript("""
+        ALTER TABLE telegram_messages RENAME TO telegram_messages_old;
+        CREATE TABLE telegram_messages (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            token      TEXT NOT NULL,
+            chat_id    TEXT NOT NULL,
+            message_id INTEGER NOT NULL,
+            area_url   TEXT NOT NULL,
+            slot_date  DATE NOT NULL,
+            slot_time  TEXT NOT NULL,
+            clinic     TEXT NOT NULL,
+            UNIQUE (token, chat_id, area_url, slot_date, slot_time, clinic)
+        );
+        INSERT INTO telegram_messages
+            (id, token, chat_id, message_id, area_url, slot_date, slot_time, clinic)
+            SELECT id, token, chat_id, message_id, area_url, slot_date, slot_time, clinic
+            FROM telegram_messages_old;
+        DROP TABLE telegram_messages_old;
+    """)
+
+
 def init_db() -> None:
     with get_db() as conn:
         conn.executescript("""
@@ -71,7 +104,7 @@ def init_db() -> None:
                 slot_date  DATE NOT NULL,
                 slot_time  TEXT NOT NULL,
                 clinic     TEXT NOT NULL,
-                UNIQUE (token, area_url, slot_date, slot_time, clinic)
+                UNIQUE (token, chat_id, area_url, slot_date, slot_time, clinic)
             );
 
             CREATE TABLE IF NOT EXISTS area_meta (
@@ -103,6 +136,7 @@ def init_db() -> None:
                 conn.execute(migration)
             except sqlite3.OperationalError:
                 pass  # column already exists
+        _add_chat_id_to_telegram_messages_key(conn)
         for old_url, new_url in _MOVED_AREA_URLS.items():
             conn.execute(
                 "UPDATE users SET area_url=? WHERE area_url=?", (new_url, old_url)

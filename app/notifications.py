@@ -10,6 +10,15 @@ _TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 _VAPID_PRIVATE_KEY = os.environ.get("VAPID_PRIVATE_KEY", "")
 
 
+def redact_token(error: object) -> str:
+    """Return ``str(error)`` with the bot token masked.
+
+    requests errors embed the full Bot API URL, which contains the token.
+    """
+    text = str(error)
+    return text.replace(_TELEGRAM_TOKEN, "<token>") if _TELEGRAM_TOKEN else text
+
+
 def send_telegram(chat_id: str, message: str) -> int | None:
     """Send a Telegram message. Returns message_id on success, None on failure."""
     if not _TELEGRAM_TOKEN:
@@ -21,11 +30,11 @@ def send_telegram(chat_id: str, message: str) -> int | None:
             timeout=10,
         )
         if not r.ok:
-            log.warning("Telegram error (%s): %s", chat_id, r.text)
+            log.warning("Telegram error (%s): %s", chat_id, redact_token(r.text))
             return None
         return r.json()["result"]["message_id"]
     except Exception as e:  # noqa: BLE001 — external API call, must never crash the caller
-        log.warning("Telegram send failed (%s): %s", chat_id, e)
+        log.warning("Telegram send failed (%s): %s", chat_id, redact_token(e))
         return None
 
 
@@ -69,7 +78,10 @@ def edit_telegram_message(chat_id: str, message_id: int, message: str) -> None:
         )
         if not r.ok:
             log.warning(
-                "Telegram edit failed (%s, %s): %s", chat_id, message_id, r.text
+                "Telegram edit failed (%s, %s): %s",
+                chat_id,
+                message_id,
+                redact_token(r.text),
             )
     except Exception as e:  # noqa: BLE001 — external API call, must never crash the caller
-        log.warning("Telegram edit error (%s): %s", chat_id, e)
+        log.warning("Telegram edit error (%s): %s", chat_id, redact_token(e))
